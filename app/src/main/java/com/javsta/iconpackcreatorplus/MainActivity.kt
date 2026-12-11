@@ -844,7 +844,7 @@ fun AppIconEditorScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${app.defaultPackageName} /${app.defaultActivityName}",
+                                        text = "${app.defaultPackageName} / ${app.defaultActivityName}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1121,4 +1121,55 @@ fun AppIconEditorScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text
+                                text = "${target.packageName} / ${target.activityName}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                draftPackageName = target.packageName
+                                draftActivityName = target.activityName
+                                editingTargetIndex = index
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Editar Package y Activity Name",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                targets.removeAt(index)
+                                if (targets.isEmpty() && !appInfo.isCustom) {
+                                    targets.add(
+                                        ComponentTarget(
+                                            packageName = appInfo.defaultPackageName,
+                                            activityName = appInfo.defaultActivityName
+                                        )
+                                    )
+                                }
+                                triggerAutoSave()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Eliminar componente",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (index < targets.lastIndex) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+    }
+}
