@@ -107,14 +107,9 @@ class MainActivity : ComponentActivity() {
                 IconPackCreatorPlusApp(
                     isDarkTheme = isDark,
                     themeMode = themeMode,
-                    onCycleTheme = {
-                        val next = when (themeMode) {
-                            AppThemeMode.AUTO -> AppThemeMode.LIGHT
-                            AppThemeMode.LIGHT -> AppThemeMode.DARK
-                            AppThemeMode.DARK -> AppThemeMode.AUTO
-                        }
-                        themeMode = next
-                        prefs.edit().putString("theme_mode", next.name).apply()
+                    onSelectTheme = { selected ->
+                        themeMode = selected
+                        prefs.edit().putString("theme_mode", selected.name).apply()
                     }
                 )
             }
@@ -127,7 +122,7 @@ class MainActivity : ComponentActivity() {
 fun IconPackCreatorPlusApp(
     isDarkTheme: Boolean = false,
     themeMode: AppThemeMode = AppThemeMode.AUTO,
-    onCycleTheme: () -> Unit = {}
+    onSelectTheme: (AppThemeMode) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -300,6 +295,51 @@ fun IconPackCreatorPlusApp(
                     .padding(bottom = 28.dp)
             ) {
                 Text(
+                    text = "Tema de la aplicación",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val themeOptions = listOf(
+                        Triple(AppThemeMode.AUTO, "Automático", Icons.Default.BrightnessAuto),
+                        Triple(AppThemeMode.DARK, "Oscuro", Icons.Default.DarkMode),
+                        Triple(AppThemeMode.LIGHT, "Claro", Icons.Default.LightMode)
+                    )
+                    themeOptions.forEach { (mode, title, icon) ->
+                        val isSelected = themeMode == mode
+                        if (isSelected) {
+                            Button(
+                                onClick = { onSelectTheme(mode) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onSelectTheme(mode) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
                     text = "Configuración del APK a generar",
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -426,16 +466,6 @@ fun IconPackCreatorPlusApp(
                 ),
                 title = { Text("Icon Pack Plus") },
                 actions = {
-                    IconButton(onClick = onCycleTheme) {
-                        Icon(
-                            imageVector = when (themeMode) {
-                                AppThemeMode.AUTO -> Icons.Default.BrightnessAuto
-                                AppThemeMode.LIGHT -> Icons.Default.LightMode
-                                AppThemeMode.DARK -> Icons.Default.DarkMode
-                            },
-                            contentDescription = "Tema: ${themeMode.label}"
-                        )
-                    }
                     IconButton(onClick = { showApkBottomSheet = true }) {
                         Icon(
                             imageVector = Icons.Default.Settings,
@@ -814,7 +844,7 @@ fun AppIconEditorScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${app.defaultPackageName} / ${app.defaultActivityName}",
+                                        text = "${app.defaultPackageName} /${app.defaultActivityName}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1091,55 +1121,4 @@ fun AppIconEditorScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "${target.packageName} / ${target.activityName}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                draftPackageName = target.packageName
-                                draftActivityName = target.activityName
-                                editingTargetIndex = index
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Editar Package y Activity Name",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                targets.removeAt(index)
-                                if (targets.isEmpty() && !appInfo.isCustom) {
-                                    targets.add(
-                                        ComponentTarget(
-                                            packageName = appInfo.defaultPackageName,
-                                            activityName = appInfo.defaultActivityName
-                                        )
-                                    )
-                                }
-                                triggerAutoSave()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Eliminar componente",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    if (index < targets.lastIndex) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    }
-                }
-            }
-        }
-    }
-}
+                                text
