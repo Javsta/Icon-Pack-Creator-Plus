@@ -1,0 +1,761 @@
+package com.javsta.iconpackcreatorplus
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import com.android.apksig.ApkSigner
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.math.BigInteger
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.KeyPairGenerator
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.Date
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+data class ComponentTarget(
+    val packageName: String,
+    val activityName: String
+) {
+    fun normalizedActivity(): String {
+        val pkg = packageName.trim()
+        val act = activityName.trim()
+        return if (act.startsWith(".")) "$pkg$act" else act
+    }
+
+    fun toComponentInfo(): String = "ComponentInfo{${packageName.trim()}/${normalizedActivity()}}"
+}
+
+data class IconMapping(
+    val appId: String,
+    val appName: String,
+    val drawableName: String,
+    val imageUri: Uri?,
+    val targets: List<ComponentTarget>
+)
+
+object ApkBuilder {
+
+    fun buildAndSignIconPackApk(
+        context: Context,
+        packName: String,
+        targetPackageName: String,
+        targetActivityName: String,
+        packLauncherIconUri: Uri?,
+        mappings: List<IconMapping>
+    ): String {
+        val activeMappings = mappings
+            .filter { it.imageUri != null && it.targets.isNotEmpty() }
+            .mapIndexed { index, item ->
+                val cleanResName = item.drawableName
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9_]"), "_")
+                    .let { if (it.isEmpty() || !it[0].isLetter()) "ic_$it" else it }
+                item.copy(drawableName = "${cleanResName}_$index")
+            }
+
+        val displayPackName = packName.trim().ifEmpty { "Icon Pack" }
+        val safeName = displayPackName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "IconPack" }
+        val outputFileName = "${safeName}.apk"
+        val cleanPkg = targetPackageName.trim().ifEmpty { "com.javsta.custom.iconpack" }
+        val rawAct = targetActivityName.trim().ifEmpty { ".MainActivity" }
+        val fullActivity = if (rawAct.startsWith(".")) "$cleanPkg$rawAct" else rawAct
+
+        val unsignedApk = File(context.cacheDir, "${safeName}_unsigned.apk")
+        val signedCacheApk = File(context.cacheDir, "${safeName}_signed.apk")
+
+        // 1. Extraer plantilla base desde assets
+        val templateEntries = mutableMapOf<String, ByteArray>()
+        context.assets.open("template.apk").use { input ->
+            ZipInputStream(input).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && !entry.name.startsWith("META-INF/")) {
+                        templateEntries[entry.name] = zis.readBytes()
+                    }
+                    entry = zis.nextEntry
+                }
+            }
+        }
+
+        // 2. Icono de lanzamiento del APK generado
+        if (packLauncherIconUri != null) {
+            decodeToStandardPngBytes(context, packLauncherIconUri, 192)?.let { pngBytes ->
+                templateEntries["res/drawable/ic_pack_launcher.png"] = pngBytes
+                templateEntries["res/drawable-v4/ic_pack_launcher.png"] = pngBytes
+            }
+        }
+
+        // 3. Parchear AndroidManifest.xml binario
+        templateEntries["AndroidManifest.xml"]?.let { manifestBytes ->
+            templateEntries["AndroidManifest.xml"] = patchBinaryManifestStrings(
+                manifestBytes,
+                mapOf(
+                    "com.javsta.generated.iconpack.MainActivity" to fullActivity,
+                    "com.javsta.generated.iconpack" to cleanPkg,
+                    "CustomIconPackName" to displayPackName
+                )
+            )
+        }
+
+        // 4. Registrar dinámicamente TODOS los iconos reales Y el nombre del paquete (@string/app_name) en resources.arsc
+        val iconAssetPaths = activeMappings.associate { item ->
+            item.drawableName to "res/drawable-nodpi/${item.drawableName}.png"
+        }
+        templateEntries["resources.arsc"]?.let { arscBytes ->
+            templateEntries["resources.arsc"] = patchResourcesArsc(
+                arsc = arscBytes,
+                newDrawables = iconAssetPaths,
+                appLabelReplacement = displayPackName
+            )
+        }
+
+        // 5. Escribir appfilter.xml y drawable.xml
+        val appFilterText = generateAppFilterXml(activeMappings)
+        val drawableText = generateDrawableXml(activeMappings)
+
+        templateEntries["assets/appfilter.xml"] = appFilterText.toByteArray(Charsets.UTF_8)
+        templateEntries["assets/drawable.xml"] = drawableText.toByteArray(Charsets.UTF_8)
+        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(activeMappings)
+        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(activeMappings)
+
+        // 6. Escribir cada PNG real en res/drawable-nodpi/<drawableName>.png
+        for (item in activeMappings) {
+            val uri = item.imageUri ?: continue
+            val pngBytes = decodeToStandardPngBytes(context, uri, 192) ?: continue
+            templateEntries["res/drawable-nodpi/${item.drawableName}.png"] = pngBytes
+        }
+
+        // 7. Empaquetar APK sin firmar (resources.arsc y .png STORED sin compresión)
+        ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
+            for ((name, data) in templateEntries) {
+                val entry = ZipEntry(name)
+                if (name == "resources.arsc" || name.endsWith(".png")) {
+                    entry.method = ZipEntry.STORED
+                    entry.size = data.size.toLong()
+                    entry.compressedSize = data.size.toLong()
+                    val crc = CRC32().apply { update(data) }
+                    entry.crc = crc.value
+                }
+                zos.putNextEntry(entry)
+                zos.write(data)
+                zos.closeEntry()
+            }
+        }
+
+        // 8. Firmar con Google apksig (v1 + v2 + v3)
+        val signerConfig = createSelfSignedSignerConfig()
+        val signer = ApkSigner.Builder(listOf(signerConfig))
+            .setInputApk(unsignedApk)
+            .setOutputApk(signedCacheApk)
+            .setV1SigningEnabled(true)
+            .setV2SigningEnabled(true)
+            .setV3SigningEnabled(true)
+            .build()
+        signer.sign()
+
+        // 9. Guardar en Descargas/IconPackCreatorPlus
+        saveToPublicDownloads(context, signedCacheApk, outputFileName)
+
+        unsignedApk.delete()
+        signedCacheApk.delete()
+        return outputFileName
+    }
+
+    private fun patchResourcesArsc(
+        arsc: ByteArray,
+        newDrawables: Map<String, String>,
+        appLabelReplacement: String
+    ): ByteArray {
+        val buf = ByteBuffer.wrap(arsc).order(ByteOrder.LITTLE_ENDIAN)
+        if (buf.getShort(0).toInt() != 0x0002) return arsc
+        val tableHeaderSize = buf.getShort(2).toInt()
+        val packageCount = buf.getInt(8)
+        if (packageCount < 1) return arsc
+
+        // 1. Leer Global String Pool y reemplazar "CustomIconPackName" con el nombre real del paquete
+        val globalSpOffset = tableHeaderSize
+        if (buf.getShort(globalSpOffset).toInt() != 0x0001) return arsc
+        val globalSpChunkSize = buf.getInt(globalSpOffset + 4)
+        val globalStrings = readStringPool(arsc, globalSpOffset).toMutableList()
+
+        for (i in globalStrings.indices) {
+            if (globalStrings[i] == "CustomIconPackName") {
+                globalStrings[i] = appLabelReplacement
+            }
+        }
+
+        val filePathGlobalIndices = mutableMapOf<String, Int>()
+        for ((resName, filePath) in newDrawables) {
+            filePathGlobalIndices[resName] = globalStrings.size
+            globalStrings.add(filePath)
+        }
+        val newGlobalSpBytes = buildStringPoolChunk(globalStrings)
+
+        // 2. Localizar RES_TABLE_PACKAGE_TYPE (0x0200)
+        val pkgOffset = globalSpOffset + globalSpChunkSize
+        if (buf.getShort(pkgOffset).toInt() != 0x0200) return arsc
+        val pkgHeaderSize = buf.getShort(pkgOffset + 2).toInt()
+        val pkgChunkSize = buf.getInt(pkgOffset + 4)
+        val typeStringsRel = buf.getInt(pkgOffset + 268)
+        val keyStringsRel = buf.getInt(pkgOffset + 276)
+
+        val typeStringsOffset = pkgOffset + typeStringsRel
+        val typeStringsChunkSize = buf.getInt(typeStringsOffset + 4)
+        val typeStrings = readStringPool(arsc, typeStringsOffset)
+        val drawableTypeId = typeStrings.indexOf("drawable") + 1
+        if (drawableTypeId <= 0) return arsc
+
+        // 3. Leer Key String Pool
+        val keyStringsOffset = pkgOffset + keyStringsRel
+        val keyStringsChunkSize = buf.getInt(keyStringsOffset + 4)
+        val keyStrings = readStringPool(arsc, keyStringsOffset).toMutableList()
+
+        val resNameKeyIndices = mutableMapOf<String, Int>()
+        for (resName in newDrawables.keys) {
+            resNameKeyIndices[resName] = keyStrings.size
+            keyStrings.add(resName)
+        }
+        val newKeySpBytes = buildStringPoolChunk(keyStrings)
+
+        // 4. Expandir el tipo 'drawable' si hay iconos nuevos
+        val pkgBodyStart = keyStringsOffset + keyStringsChunkSize
+        val pkgEnd = pkgOffset + pkgChunkSize
+        val newPkgBody = ByteArrayOutputStream()
+
+        var cursor = pkgBodyStart
+        while (cursor < pkgEnd) {
+            val cType = buf.getShort(cursor).toInt() and 0xFFFF
+            val cHeaderSize = buf.getShort(cursor + 2).toInt() and 0xFFFF
+            val cSize = buf.getInt(cursor + 4)
+
+            if (cType == 0x0202 && newDrawables.isNotEmpty()) {
+                val id = arsc[cursor + 8].toInt() and 0xFF
+                val entryCount = buf.getInt(cursor + 12)
+                if (id == drawableTypeId) {
+                    val totalEntries = entryCount + newDrawables.size
+                    val newSpecSize = cHeaderSize + totalEntries * 4
+                    val sb = ByteBuffer.allocate(newSpecSize).order(ByteOrder.LITTLE_ENDIAN)
+                    sb.put(arsc, cursor, cHeaderSize)
+                    sb.putInt(4, newSpecSize)
+                    sb.putInt(12, totalEntries)
+                    sb.put(arsc, cursor + cHeaderSize, entryCount * 4)
+                    repeat(newDrawables.size) { sb.putInt(0) }
+                    newPkgBody.write(sb.array())
+                } else {
+                    newPkgBody.write(arsc, cursor, cSize)
+                }
+            } else if (cType == 0x0201 && newDrawables.isNotEmpty()) {
+                val id = arsc[cursor + 8].toInt() and 0xFF
+                val entryCount = buf.getInt(cursor + 12)
+                val entriesStart = buf.getInt(cursor + 16)
+                if (id == drawableTypeId) {
+                    val totalEntries = entryCount + newDrawables.size
+                    val origOffsetsBase = cursor + cHeaderSize
+                    val origDataBase = cursor + entriesStart
+                    val origDataLen = cSize - entriesStart
+
+                    val newEntriesStart = cHeaderSize + totalEntries * 4
+                    val newEntriesData = ByteArrayOutputStream()
+                    newEntriesData.write(arsc, origDataBase, origDataLen)
+
+                    val newOffsets = IntArray(totalEntries)
+                    for (i in 0 until entryCount) {
+                        newOffsets[i] = buf.getInt(origOffsetsBase + i * 4)
+                    }
+
+                    var idx = entryCount
+                    for (resName in newDrawables.keys) {
+                        newOffsets[idx++] = newEntriesData.size()
+                        val entryBuf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                        entryBuf.putShort(8)
+                        entryBuf.putShort(0)
+                        entryBuf.putInt(resNameKeyIndices.getValue(resName))
+                        entryBuf.putShort(8)
+                        entryBuf.put(0)
+                        entryBuf.put(0x03)
+                        entryBuf.putInt(filePathGlobalIndices.getValue(resName))
+                        newEntriesData.write(entryBuf.array())
+                    }
+
+                    val newTypeSize = newEntriesStart + newEntriesData.size()
+                    val tb = ByteBuffer.allocate(newTypeSize).order(ByteOrder.LITTLE_ENDIAN)
+                    tb.put(arsc, cursor, cHeaderSize)
+                    tb.putInt(4, newTypeSize)
+                    tb.putInt(12, totalEntries)
+                    tb.putInt(16, newEntriesStart)
+                    for (off in newOffsets) tb.putInt(off)
+                    tb.put(newEntriesData.toByteArray())
+                    newPkgBody.write(tb.array())
+                } else {
+                    newPkgBody.write(arsc, cursor, cSize)
+                }
+            } else {
+                newPkgBody.write(arsc, cursor, cSize)
+            }
+            cursor += cSize
+        }
+
+        // 5. Reensamblar Package y archivo resources.arsc completo
+        val newTypeStringsRel = pkgHeaderSize
+        val newKeyStringsRel = newTypeStringsRel + typeStringsChunkSize
+        val pkgBodyBytes = newPkgBody.toByteArray()
+        val newPkgChunkSize = newKeyStringsRel + newKeySpBytes.size + pkgBodyBytes.size
+
+        val pkgBuf = ByteBuffer.allocate(newPkgChunkSize).order(ByteOrder.LITTLE_ENDIAN)
+        pkgBuf.put(arsc, pkgOffset, pkgHeaderSize)
+        pkgBuf.putInt(4, newPkgChunkSize)
+        pkgBuf.putInt(268, newTypeStringsRel)
+        pkgBuf.putInt(276, newKeyStringsRel)
+        pkgBuf.put(arsc, typeStringsOffset, typeStringsChunkSize)
+        pkgBuf.put(newKeySpBytes)
+        pkgBuf.put(pkgBodyBytes)
+
+        val restAfterPkg = if (pkgEnd < arsc.size) arsc.copyOfRange(pkgEnd, arsc.size) else ByteArray(0)
+        val totalArscSize = tableHeaderSize + newGlobalSpBytes.size + newPkgChunkSize + restAfterPkg.size
+        val out = ByteBuffer.allocate(totalArscSize).order(ByteOrder.LITTLE_ENDIAN)
+        out.put(arsc, 0, tableHeaderSize)
+        out.putInt(4, totalArscSize)
+        out.put(newGlobalSpBytes)
+        out.put(pkgBuf.array())
+        out.put(restAfterPkg)
+
+        return out.array()
+    }
+
+    private fun readStringPool(data: ByteArray, spOffset: Int): List<String> {
+        val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val stringCount = buf.getInt(spOffset + 8)
+        val flags = buf.getInt(spOffset + 16)
+        val stringsStart = buf.getInt(spOffset + 20)
+        val isUtf8 = (flags and (1 shl 8)) != 0
+
+        val offsetsBase = spOffset + 28
+        val dataBase = spOffset + stringsStart
+        return List(stringCount) { i ->
+            val rel = buf.getInt(offsetsBase + i * 4)
+            var pos = dataBase + rel
+            if (isUtf8) {
+                var u16Len = data[pos].toInt() and 0xFF
+                pos++
+                if ((u16Len and 0x80) != 0) {
+                    u16Len = ((u16Len and 0x7F) shl 8) or (data[pos].toInt() and 0xFF)
+                    pos++
+                }
+                var u8Len = data[pos].toInt() and 0xFF
+                pos++
+                if ((u8Len and 0x80) != 0) {
+                    u8Len = ((u8Len and 0x7F) shl 8) or (data[pos].toInt() and 0xFF)
+                    pos++
+                }
+                String(data, pos, u8Len, Charsets.UTF_8)
+            } else {
+                var len = buf.getShort(pos).toInt() and 0xFFFF
+                pos += 2
+                if ((len and 0x8000) != 0) {
+                    len = ((len and 0x7FFF) shl 16) or (buf.getShort(pos).toInt() and 0xFFFF)
+                    pos += 2
+                }
+                String(data, pos, len * 2, Charsets.UTF_16LE)
+            }
+        }
+    }
+
+    private fun decodeToStandardPngBytes(context: Context, uri: Uri, targetSize: Int): ByteArray? {
+        return try {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val original = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return null
+
+            val argbBitmap = if (original.config != Bitmap.Config.ARGB_8888) {
+                original.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                original
+            }
+
+            val scaled = if (argbBitmap.width != targetSize || argbBitmap.height != targetSize) {
+                Bitmap.createScaledBitmap(argbBitmap, targetSize, targetSize, true)
+            } else {
+                argbBitmap
+            }
+
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+            if (scaled !== argbBitmap) scaled.recycle()
+            if (argbBitmap !== original) argbBitmap.recycle()
+            original.recycle()
+            out.toByteArray()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun generateAppFilterXml(mappings: List<IconMapping>): String {
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
+        sb.append("<resources>\n")
+        sb.append("    <scale factor=\"1.0\" />\n\n")
+        for (item in mappings) {
+            sb.append("    <!-- ${item.appName} -->\n")
+            for (target in item.targets) {
+                if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
+                    sb.append("    <item component=\"${target.toComponentInfo()}\" drawable=\"${item.drawableName}\" />\n")
+                }
+            }
+        }
+        sb.append("</resources>")
+        return sb.toString()
+    }
+
+    private fun generateDrawableXml(mappings: List<IconMapping>): String {
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
+        sb.append("<resources>\n")
+        sb.append("    <version>1</version>\n")
+        sb.append("    <category title=\"Personalizados\" />\n")
+        for (item in mappings) {
+            sb.append("    <item drawable=\"${item.drawableName}\" />\n")
+        }
+        sb.append("</resources>")
+        return sb.toString()
+    }
+
+    private fun buildBinaryAppFilterXml(mappings: List<IconMapping>): ByteArray {
+        val stringList = mutableListOf<String>()
+        val stringMap = mutableMapOf<String, Int>()
+        fun idxOf(s: String): Int = stringMap.getOrPut(s) {
+            stringList.add(s)
+            stringList.size - 1
+        }
+
+        val idxFactor = idxOf("factor")
+        val idxComponent = idxOf("component")
+        val idxDrawable = idxOf("drawable")
+
+        val idxResources = idxOf("resources")
+        val idxScale = idxOf("scale")
+        val idxFactorVal = idxOf("1.0")
+        val idxItem = idxOf("item")
+
+        data class ItemEntry(val compIdx: Int, val drawIdx: Int)
+        val items = mutableListOf<ItemEntry>()
+        for (m in mappings) {
+            val dIdx = idxOf(m.drawableName)
+            for (t in m.targets) {
+                if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
+                    items.add(ItemEntry(idxOf(t.toComponentInfo()), dIdx))
+                }
+            }
+        }
+
+        val spBytes = buildStringPoolChunk(stringList)
+        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0, 0))
+
+        val xmlBody = ByteArrayOutputStream()
+        var line = 2
+        writeStartTag(xmlBody, line++, idxResources, emptyList())
+        writeStartTag(xmlBody, line, idxScale, listOf(idxFactor to idxFactorVal))
+        writeEndTag(xmlBody, line++, idxScale)
+
+        for (item in items) {
+            writeStartTag(xmlBody, line, idxItem, listOf(idxComponent to item.compIdx, idxDrawable to item.drawIdx))
+            writeEndTag(xmlBody, line++, idxItem)
+        }
+        writeEndTag(xmlBody, line, idxResources)
+
+        return wrapXmlDocument(spBytes, resMapBytes, xmlBody.toByteArray())
+    }
+
+    private fun buildBinaryDrawableXml(mappings: List<IconMapping>): ByteArray {
+        val stringList = mutableListOf<String>()
+        val stringMap = mutableMapOf<String, Int>()
+        fun idxOf(s: String): Int = stringMap.getOrPut(s) {
+            stringList.add(s)
+            stringList.size - 1
+        }
+
+        val idxTitle = idxOf("title")
+        val idxDrawable = idxOf("drawable")
+
+        val idxResources = idxOf("resources")
+        val idxCategory = idxOf("category")
+        val idxTitleVal = idxOf("Personalizados")
+        val idxItem = idxOf("item")
+
+        val drawIndices = mappings.map { idxOf(it.drawableName) }
+        val spBytes = buildStringPoolChunk(stringList)
+        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0))
+
+        val xmlBody = ByteArrayOutputStream()
+        var line = 2
+        writeStartTag(xmlBody, line++, idxResources, emptyList())
+        writeStartTag(xmlBody, line, idxCategory, listOf(idxTitle to idxTitleVal))
+        writeEndTag(xmlBody, line++, idxCategory)
+
+        for (dIdx in drawIndices) {
+            writeStartTag(xmlBody, line, idxItem, listOf(idxDrawable to dIdx))
+            writeEndTag(xmlBody, line++, idxItem)
+        }
+        writeEndTag(xmlBody, line, idxResources)
+
+        return wrapXmlDocument(spBytes, resMapBytes, xmlBody.toByteArray())
+    }
+
+    private fun buildResourceMapChunk(resIds: IntArray): ByteArray {
+        val chunkSize = 8 + resIds.size * 4
+        val buf = ByteBuffer.allocate(chunkSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putShort(0x0180)
+        buf.putShort(8)
+        buf.putInt(chunkSize)
+        for (id in resIds) buf.putInt(id)
+        return buf.array()
+    }
+
+    private fun buildStringPoolChunk(stringList: List<String>): ByteArray {
+        val offsets = IntArray(stringList.size)
+        val strData = ByteArrayOutputStream()
+        for (i in stringList.indices) {
+            offsets[i] = strData.size()
+            val s = stringList[i]
+            val u8 = s.toByteArray(Charsets.UTF_8)
+            writeVarLen(strData, s.length)
+            writeVarLen(strData, u8.size)
+            strData.write(u8)
+            strData.write(0)
+        }
+        while (strData.size() % 4 != 0) strData.write(0)
+
+        val spStringsStart = 28 + stringList.size * 4
+        val spChunkSize = spStringsStart + strData.size()
+        val spBuf = ByteBuffer.allocate(spChunkSize).order(ByteOrder.LITTLE_ENDIAN)
+        spBuf.putShort(0x0001)
+        spBuf.putShort(28)
+        spBuf.putInt(spChunkSize)
+        spBuf.putInt(stringList.size)
+        spBuf.putInt(0)
+        spBuf.putInt(1 shl 8)
+        spBuf.putInt(spStringsStart)
+        spBuf.putInt(0)
+        for (off in offsets) spBuf.putInt(off)
+        spBuf.put(strData.toByteArray())
+        return spBuf.array()
+    }
+
+    private fun writeStartTag(out: ByteArrayOutputStream, line: Int, nameIdx: Int, attrs: List<Pair<Int, Int>>) {
+        val size = 36 + attrs.size * 20
+        val b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+        b.putShort(0x0102)
+        b.putShort(16)
+        b.putInt(size)
+        b.putInt(line)
+        b.putInt(-1)
+        b.putInt(-1)
+        b.putInt(nameIdx)
+        b.putShort(20)
+        b.putShort(20)
+        b.putShort(attrs.size.toShort())
+        b.putShort(0)
+        b.putShort(0)
+        b.putShort(0)
+        for ((attrNameIdx, attrValIdx) in attrs) {
+            b.putInt(-1)
+            b.putInt(attrNameIdx)
+            b.putInt(attrValIdx)
+            b.putShort(8)
+            b.put(0)
+            b.put(0x03)
+            b.putInt(attrValIdx)
+        }
+        out.write(b.array())
+    }
+
+    private fun writeEndTag(out: ByteArrayOutputStream, line: Int, nameIdx: Int) {
+        val b = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        b.putShort(0x0103)
+        b.putShort(16)
+        b.putInt(24)
+        b.putInt(line)
+        b.putInt(-1)
+        b.putInt(-1)
+        b.putInt(nameIdx)
+        out.write(b.array())
+    }
+
+    private fun wrapXmlDocument(spBytes: ByteArray, resMapBytes: ByteArray, bodyBytes: ByteArray): ByteArray {
+        val totalSize = 8 + spBytes.size + resMapBytes.size + bodyBytes.size
+        val fullBuf = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
+        fullBuf.putShort(0x0003)
+        fullBuf.putShort(8)
+        fullBuf.putInt(totalSize)
+        fullBuf.put(spBytes)
+        fullBuf.put(resMapBytes)
+        fullBuf.put(bodyBytes)
+        return fullBuf.array()
+    }
+
+    private fun patchBinaryManifestStrings(axml: ByteArray, replacements: Map<String, String>): ByteArray {
+        val buf = ByteBuffer.wrap(axml).order(ByteOrder.LITTLE_ENDIAN)
+        val fileType = buf.getShort(0).toInt()
+        val headerSize = buf.getShort(2).toInt()
+        if (fileType != 0x0003) return axml
+
+        val spOffset = headerSize
+        val spType = buf.getShort(spOffset).toInt()
+        if (spType != 0x0001) return axml
+
+        val spChunkSize = buf.getInt(spOffset + 4)
+        val stringCount = buf.getInt(spOffset + 8)
+        val styleCount = buf.getInt(spOffset + 12)
+        val flags = buf.getInt(spOffset + 16)
+        val stringsStart = buf.getInt(spOffset + 20)
+        val stylesStart = buf.getInt(spOffset + 24)
+        val isUtf8 = (flags and (1 shl 8)) != 0
+        if (!isUtf8) return axml
+
+        val offsetsBase = spOffset + 28
+        val dataBase = spOffset + stringsStart
+        val strings = MutableList(stringCount) { i ->
+            val strRel = buf.getInt(offsetsBase + i * 4)
+            var pos = dataBase + strRel
+            var u16Len = axml[pos].toInt() and 0xFF
+            pos++
+            if ((u16Len and 0x80) != 0) {
+                u16Len = ((u16Len and 0x7F) shl 8) or (axml[pos].toInt() and 0xFF)
+                pos++
+            }
+            var u8Len = axml[pos].toInt() and 0xFF
+            pos++
+            if ((u8Len and 0x80) != 0) {
+                u8Len = ((u8Len and 0x7F) shl 8) or (axml[pos].toInt() and 0xFF)
+                pos++
+            }
+            String(axml, pos, u8Len, Charsets.UTF_8)
+        }
+
+        for (i in strings.indices) {
+            replacements[strings[i]]?.let { strings[i] = it }
+        }
+
+        val newOffsets = IntArray(stringCount)
+        val newData = ByteArrayOutputStream()
+        for (i in strings.indices) {
+            newOffsets[i] = newData.size()
+            val s = strings[i]
+            val utf8Bytes = s.toByteArray(Charsets.UTF_8)
+            writeVarLen(newData, s.length)
+            writeVarLen(newData, utf8Bytes.size)
+            newData.write(utf8Bytes)
+            newData.write(0)
+        }
+        while (newData.size() % 4 != 0) {
+            newData.write(0)
+        }
+
+        val stylesBytes = if (stylesStart > 0 && styleCount > 0) {
+            val stylesLen = spChunkSize - stylesStart
+            axml.copyOfRange(spOffset + stylesStart, spOffset + stylesStart + stylesLen)
+        } else {
+            ByteArray(0)
+        }
+
+        val newStringsStart = 28 + stringCount * 4 + styleCount * 4
+        val newStylesStart = if (stylesBytes.isNotEmpty()) newStringsStart + newData.size() else 0
+        val newSpChunkSize = newStringsStart + newData.size() + stylesBytes.size
+        val restOfFile = axml.copyOfRange(spOffset + spChunkSize, axml.size)
+        val newTotalSize = headerSize + newSpChunkSize + restOfFile.size
+
+        val out = ByteBuffer.allocate(newTotalSize).order(ByteOrder.LITTLE_ENDIAN)
+        out.put(axml, 0, headerSize)
+        out.putInt(4, newTotalSize)
+
+        out.putShort(0x0001)
+        out.putShort(28)
+        out.putInt(newSpChunkSize)
+        out.putInt(stringCount)
+        out.putInt(styleCount)
+        out.putInt(flags)
+        out.putInt(newStringsStart)
+        out.putInt(newStylesStart)
+
+        for (off in newOffsets) out.putInt(off)
+        if (styleCount > 0) {
+            out.put(axml, offsetsBase + stringCount * 4, styleCount * 4)
+        }
+        out.put(newData.toByteArray())
+        out.put(stylesBytes)
+        out.put(restOfFile)
+
+        return out.array()
+    }
+
+    private fun writeVarLen(out: ByteArrayOutputStream, len: Int) {
+        if (len > 0x7F) {
+            out.write(((len shr 8) and 0x7F) or 0x80)
+        }
+        out.write(len and 0xFF)
+    }
+
+    private fun createSelfSignedSignerConfig(): ApkSigner.SignerConfig {
+        val keyGen = KeyPairGenerator.getInstance("RSA")
+        keyGen.initialize(2048, SecureRandom())
+        val keyPair = keyGen.generateKeyPair()
+
+        val owner = X500Name("CN=Icon Pack Creator Plus, O=Javsta, C=MX")
+        val now = System.currentTimeMillis()
+        val notBefore = Date(now - 24L * 60 * 60 * 1000)
+        val notAfter = Date(now + 25L * 365 * 24 * 60 * 60 * 1000)
+        val serial = BigInteger(64, SecureRandom())
+
+        val certBuilder = JcaX509v3CertificateBuilder(
+            owner, serial, notBefore, notAfter, owner, keyPair.public
+        )
+        val contentSigner = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
+        val cert: X509Certificate = JcaX509CertificateConverter().getCertificate(certBuilder.build(contentSigner))
+
+        return ApkSigner.SignerConfig.Builder("javsta_key", keyPair.private, listOf(cert)).build()
+    }
+
+    private fun saveToPublicDownloads(context: Context, sourceFile: File, displayName: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/IconPackCreatorPlus")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+            resolver.openOutputStream(uri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } else {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "IconPackCreatorPlus"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            sourceFile.copyTo(File(dir, displayName), overwrite = true)
+        }
+    }
+}
