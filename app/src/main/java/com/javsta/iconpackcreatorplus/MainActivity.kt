@@ -990,23 +990,7 @@ fun AppIconEditorScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (appInfo.isCustom) {
-                OutlinedTextField(
-                    value = customName,
-                    onValueChange = {
-                        customName = it
-                        triggerAutoSave(nameToSave = it)
-                    },
-                    label = { Text("Nombre del icono") },
-                    placeholder = { Text("Ej. Calculadora, Ajustes, Carpeta...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-            }
-
+            // 1. Recuadro de la imagen
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1059,6 +1043,7 @@ fun AppIconEditorScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // 2. Botón seleccionar desde explorador de archivos
             OutlinedButton(
                 onClick = { fileExplorerPicker.launch(arrayOf("image/png", "image/*")) },
                 modifier = Modifier.fillMaxWidth()
@@ -1070,6 +1055,24 @@ fun AppIconEditorScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Seleccionar desde explorador de archivos")
+            }
+
+            // 3. Campo nombre personalizado del icono de la app
+            if (appInfo.isCustom) {
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = customName,
+                    onValueChange = {
+                        customName = it
+                        triggerAutoSave(nameToSave = it)
+                    },
+                    label = { Text("Nombre del icono") },
+                    placeholder = { Text("Ej. Calculadora, Ajustes, Carpeta...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
