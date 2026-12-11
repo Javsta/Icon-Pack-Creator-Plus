@@ -1,5 +1,6 @@
 package com.javsta.iconpackcreatorplus
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -17,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,9 +33,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -55,6 +60,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class AppThemeMode(val label: String) {
+    AUTO("Automático"),
+    LIGHT("Claro"),
+    DARK("Oscuro")
+}
+
 data class InstalledAppInfo(
     val id: String,
     val name: String,
@@ -75,8 +86,37 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                IconPackCreatorPlusApp()
+            val prefs = remember { getSharedPreferences("iconpack_ui_prefs", Context.MODE_PRIVATE) }
+            var themeMode by remember {
+                val saved = prefs.getString("theme_mode", AppThemeMode.AUTO.name)
+                mutableStateOf(
+                    runCatching { AppThemeMode.valueOf(saved ?: AppThemeMode.AUTO.name) }
+                        .getOrDefault(AppThemeMode.AUTO)
+                )
+            }
+
+            val isDark = when (themeMode) {
+                AppThemeMode.AUTO -> isSystemInDarkTheme()
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+            }
+
+            MaterialTheme(
+                colorScheme = if (isDark) darkColorScheme() else lightColorScheme()
+            ) {
+                IconPackCreatorPlusApp(
+                    isDarkTheme = isDark,
+                    themeMode = themeMode,
+                    onCycleTheme = {
+                        val next = when (themeMode) {
+                            AppThemeMode.AUTO -> AppThemeMode.LIGHT
+                            AppThemeMode.LIGHT -> AppThemeMode.DARK
+                            AppThemeMode.DARK -> AppThemeMode.AUTO
+                        }
+                        themeMode = next
+                        prefs.edit().putString("theme_mode", next.name).apply()
+                    }
+                )
             }
         }
     }
@@ -84,7 +124,11 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IconPackCreatorPlusApp() {
+fun IconPackCreatorPlusApp(
+    isDarkTheme: Boolean = false,
+    themeMode: AppThemeMode = AppThemeMode.AUTO,
+    onCycleTheme: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -351,7 +395,8 @@ fun IconPackCreatorPlusApp() {
         }
     }
 
-    val lightGrayBg = Color(0xFFF2F3F5)
+    val screenBg = if (isDarkTheme) Color(0xFF121316) else Color(0xFFF2F3F5)
+    val cardSurfaceBg = if (isDarkTheme) Color(0xFF1E2025) else Color.White
     val inputCornerShape = RoundedCornerShape(14.dp)
 
     val customEntries = mappings.values
@@ -373,14 +418,24 @@ fun IconPackCreatorPlusApp() {
     val allDisplayItems = customEntries + installedApps
 
     Scaffold(
-        containerColor = lightGrayBg,
+        containerColor = screenBg,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = lightGrayBg
+                    containerColor = screenBg
                 ),
                 title = { Text("Icon Pack Plus") },
                 actions = {
+                    IconButton(onClick = onCycleTheme) {
+                        Icon(
+                            imageVector = when (themeMode) {
+                                AppThemeMode.AUTO -> Icons.Default.BrightnessAuto
+                                AppThemeMode.LIGHT -> Icons.Default.LightMode
+                                AppThemeMode.DARK -> Icons.Default.DarkMode
+                            },
+                            contentDescription = "Tema: ${themeMode.label}"
+                        )
+                    }
                     IconButton(onClick = { showApkBottomSheet = true }) {
                         Icon(
                             imageVector = Icons.Default.Settings,
@@ -457,7 +512,7 @@ fun IconPackCreatorPlusApp() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(lightGrayBg)
+                .background(screenBg)
                 .padding(padding)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
@@ -470,7 +525,7 @@ fun IconPackCreatorPlusApp() {
                     modifier = Modifier
                         .size(56.dp)
                         .clip(inputCornerShape)
-                        .background(Color.White)
+                        .background(cardSurfaceBg)
                         .clickable { packIconPicker.launch(arrayOf("image/png", "image/*")) }
                 ) {
                     if (packLauncherIconUri != null) {
@@ -502,9 +557,9 @@ fun IconPackCreatorPlusApp() {
                     singleLine = true,
                     shape = inputCornerShape,
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
-                        disabledContainerColor = Color.White,
+                        focusedContainerColor = cardSurfaceBg,
+                        unfocusedContainerColor = cardSurfaceBg,
+                        disabledContainerColor = cardSurfaceBg,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
                         disabledIndicatorColor = Color.Transparent
@@ -522,9 +577,9 @@ fun IconPackCreatorPlusApp() {
                 singleLine = true,
                 shape = inputCornerShape,
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    disabledContainerColor = Color.White,
+                    focusedContainerColor = cardSurfaceBg,
+                    unfocusedContainerColor = cardSurfaceBg,
+                    disabledContainerColor = cardSurfaceBg,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                     disabledIndicatorColor = Color.Transparent
@@ -569,7 +624,7 @@ fun IconPackCreatorPlusApp() {
                             Surface(
                                 modifier = Modifier.size(58.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
+                                color = cardSurfaceBg,
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
@@ -578,7 +633,7 @@ fun IconPackCreatorPlusApp() {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color.White)
+                                        .background(cardSurfaceBg)
                                 )
                             }
                         }
