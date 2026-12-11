@@ -1,0 +1,139 @@
+name: Compilar Icon Pack Creator Plus
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Configurar Adaptive Icon de la aplicación
+        run: |
+          rm -rf app/src/main/res/mipmap-*
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/main/res/values
+
+          cat << 'EOF' > app/src/main/res/values/ic_launcher_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#1F1836</color>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher" />
+          </adaptive-icon>
+          EOF
+
+          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
+      - name: Generar plantilla base template.apk limpia
+        run: |
+          mkdir -p app/src/main/assets
+          mkdir -p template_build/res/xml
+          mkdir -p template_build/res/values
+          mkdir -p template_build/res/drawable
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          ANDROID_JAR=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)/android.jar
+
+          python3 << 'PYEOF'
+          import zlib, struct
+          def make_png(path, w, h, rgba):
+              sig = b"\x89PNG\r\n\x1a\n"
+              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              row = b"\x00" + (rgba * w)
+              idat = zlib.compress(row * h, 1)
+              def chunk(t, d):
+                  return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              with open(path, "wb") as f:
+                  f.write(sig + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+          make_png("template_build/res/drawable/ic_pack_launcher.png", 192, 192, b"\x1f\x18\x36\xff")
+          PYEOF
+
+          if [ -f "app/src/main/res/drawable/ic_launcher.png" ]; then
+            cp app/src/main/res/drawable/ic_launcher.png template_build/res/drawable/ic_pack_launcher.png
+          fi
+
+          cat << 'EOF' > template_build/res/values/strings.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">CustomIconPackName</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > template_build/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.javsta.generated.iconpack"
+              android:versionCode="1"
+              android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@drawable/ic_pack_launcher"
+                  android:roundIcon="@drawable/ic_pack_launcher"
+                  android:hasCode="false">
+                  <activity
+                      android:name="com.javsta.generated.iconpack.MainActivity"
+                      android:label="@string/app_name"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.INFO" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="org.adw.launcher.THEMES" />
+                          <action android:name="org.adw.launcher.icons.ACTION_PICK_ICON" />
+                          <action android:name="com.gau.go.launcherex.theme" />
+                          <action android:name="com.novalauncher.THEME" />
+                          <action android:name="com.teslacoilsw.launcher.THEME" />
+                          <action android:name="com.anddoes.launcher.THEME" />
+                          <action android:name="com.dlto.atom.launcher.THEME" />
+                          <action android:name="net.oneplus.launcher.icons.ACTION_PICK_ICON" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > template_build/res/xml/appfilter.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources></resources>
+          EOF
+
+          cat << 'EOF' > template_build/res/xml/drawable.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources></resources>
+          EOF
+
+          $BUILD_TOOLS/aapt2 compile --no-crunch --dir template_build/res -o template_build/res.zip
+          $BUILD_TOOLS/aapt2 link -o app/src/main/assets/template.apk -I $ANDROID_JAR --manifest template_build/AndroidManifest.xml template_build/res.zip
+
+      - name: Instalar Gradle y compilar Debug APK
+        run: |
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Subir APK generado
+        uses: actions/upload-artifact@v4
+        with:
+          name: IconPackCreatorPlus-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
