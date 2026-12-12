@@ -11,6 +11,8 @@ data class SavedProjectConfig(
     val packName: String,
     val generatedPackageName: String,
     val generatedActivityName: String,
+    val versionCode: Int,
+    val versionName: String,
     val packLauncherIconUri: Uri?,
     val mappings: Map<String, IconMapping>
 )
@@ -46,11 +48,24 @@ object ProjectStorage {
         return Uri.fromFile(destFile)
     }
 
+    fun clearProject(context: Context) {
+        val stateFile = File(context.filesDir, STATE_FILE)
+        if (stateFile.exists()) {
+            stateFile.delete()
+        }
+        val iconsDir = File(context.filesDir, ICONS_DIR)
+        if (iconsDir.exists()) {
+            iconsDir.deleteRecursively()
+        }
+    }
+
     fun saveProject(
         context: Context,
         packName: String,
         generatedPackageName: String,
         generatedActivityName: String,
+        versionCode: Int,
+        versionName: String,
         packLauncherIconUri: Uri?,
         mappings: Map<String, IconMapping>
     ) {
@@ -58,6 +73,8 @@ object ProjectStorage {
             put("packName", packName)
             put("generatedPackageName", generatedPackageName)
             put("generatedActivityName", generatedActivityName)
+            put("versionCode", versionCode)
+            put("versionName", versionName)
             put("packLauncherIconUri", packLauncherIconUri?.toString() ?: "")
 
             val mappingsArray = JSONArray()
@@ -94,6 +111,8 @@ object ProjectStorage {
                 packName = "Mi Paquete Plus",
                 generatedPackageName = "com.javsta.mipaqueteplus",
                 generatedActivityName = ".MainActivity",
+                versionCode = 1,
+                versionName = "1.0",
                 packLauncherIconUri = null,
                 mappings = emptyMap()
             )
@@ -104,6 +123,8 @@ object ProjectStorage {
             val packName = root.optString("packName", "Mi Paquete Plus")
             val genPkg = root.optString("generatedPackageName", "com.javsta.mipaqueteplus")
             val genAct = root.optString("generatedActivityName", ".MainActivity")
+            val verCode = root.optInt("versionCode", 1).coerceAtLeast(1)
+            val verName = root.optString("versionName", "1.0").ifBlank { "1.0" }
             val packIconStr = root.optString("packLauncherIconUri", "")
             val parsedPackIconUri = if (packIconStr.isNotEmpty()) {
                 val uri = Uri.parse(packIconStr)
@@ -156,6 +177,8 @@ object ProjectStorage {
                 packName = packName,
                 generatedPackageName = genPkg,
                 generatedActivityName = genAct,
+                versionCode = verCode,
+                versionName = verName,
                 packLauncherIconUri = parsedPackIconUri,
                 mappings = loadedMappings
             )
@@ -164,6 +187,8 @@ object ProjectStorage {
                 packName = "Mi Paquete Plus",
                 generatedPackageName = "com.javsta.mipaqueteplus",
                 generatedActivityName = ".MainActivity",
+                versionCode = 1,
+                versionName = "1.0",
                 packLauncherIconUri = null,
                 mappings = emptyMap()
             )
