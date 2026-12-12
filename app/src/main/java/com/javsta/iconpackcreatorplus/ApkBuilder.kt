@@ -56,6 +56,8 @@ object ApkBuilder {
         packName: String,
         targetPackageName: String,
         targetActivityName: String,
+        versionCode: Int = 1,
+        versionName: String = "1.0",
         packLauncherIconUri: Uri?,
         mappings: List<IconMapping>
     ): String {
@@ -75,6 +77,8 @@ object ApkBuilder {
         val cleanPkg = targetPackageName.trim().ifEmpty { "com.javsta.custom.iconpack" }
         val rawAct = targetActivityName.trim().ifEmpty { ".MainActivity" }
         val fullActivity = if (rawAct.startsWith(".")) "$cleanPkg$rawAct" else rawAct
+        val safeVersionCode = versionCode.coerceAtLeast(1)
+        val safeVersionName = versionName.trim().ifEmpty { "1.0" }
 
         val unsignedApk = File(context.cacheDir, "${safeName}_unsigned.apk")
         val signedCacheApk = File(context.cacheDir, "${safeName}_signed.apk")
@@ -101,15 +105,20 @@ object ApkBuilder {
             }
         }
 
-        // 3. Parchear AndroidManifest.xml binario
+        // 3. Parchear AndroidManifest.xml binario (cadenas + versionCode + versionName)
         templateEntries["AndroidManifest.xml"]?.let { manifestBytes ->
-            templateEntries["AndroidManifest.xml"] = patchBinaryManifestStrings(
+            val withStrings = patchBinaryManifestStrings(
                 manifestBytes,
                 mapOf(
                     "com.javsta.generated.iconpack.MainActivity" to fullActivity,
                     "com.javsta.generated.iconpack" to cleanPkg,
                     "CustomIconPackName" to displayPackName
                 )
+            )
+            templateEntries["AndroidManifest.xml"] = patchBinaryManifestVersion(
+                axml = withStrings,
+                newVersionCode = safeVersionCode,
+                newVersionName = safeVersionName
             )
         }
 
@@ -177,6 +186,124 @@ object ApkBuilder {
         return outputFileName
     }
 
+    private fun patchBinaryManifestVersion(
+        axml: ByteArray,
+        newVersionCode: Int,
+        newVersionName: String
+    ): ByteArray {
+        val buf = ByteBuffer.wrap(axml).order(ByteOrder.LITTLE_ENDIAN)
+        if (buf.getShort(0).toInt() != 0x0003) return axml
+        val headerSize = buf.getShort(2).toInt()
+
+        val spOffset = headerSize
+        if (buf.getShort(spOffset).toInt() != 0x0001) return axml
+        val spChunkSize = buf.getInt(spOffset + 4)
+        val styleCount = buf.getInt(spOffset + 12)
+        val flags = buf.getInt(spOffset + 16)
+        val stylesStart = buf.getInt(spOffset + 24)
+        if ((flags and (1 shl 8)) == 0) return axml
+
+        val strings = readStringPool(axml, spOffset).toMutableList()
+        val versionNameStrIdx = strings.size
+        strings.add(newVersionName)
+
+        val newOffsets = IntArray(strings.size)
+        val newData = ByteArrayOutputStream()
+        for (i in strings.indices) {
+            newOffsets[i] = newData.size()
+            val s = strings[i]
+            val utf8Bytes = s.toByteArray(Charsets.UTF_8)
+            writeVarLen(newData, s.length)
+            writeVarLen(newData, utf8Bytes.size)
+            newData.write(utf8Bytes)
+            newData.write(0)
+        }
+        while (newData.size() % 4 != 0) newData.write(0)
+
+        val stylesBytes = if (stylesStart > 0 && styleCount > 0) {
+            val stylesLen = spChunkSize - stylesStart
+            axml.copyOfRange(spOffset + stylesStart, spOffset + stylesStart + stylesLen)
+        } else {
+            ByteArray(0)
+        }
+
+        val newStringsStart = 28 + strings.size * 4 + styleCount * 4
+        val newStylesStart = if (stylesBytes.isNotEmpty()) newStringsStart + newData.size() else 0
+        val newSpChunkSize = newStringsStart + newData.size() + stylesBytes.size
+
+        val restOfFile = axml.copyOfRange(spOffset + spChunkSize, axml.size)
+        val restBuf = ByteBuffer.wrap(restOfFile).order(ByteOrder.LITTLE_ENDIAN)
+
+        var resIdArray: IntArray? = null
+        var cursor = 0
+        while (cursor + 8 <= restOfFile.size) {
+            val cType = restBuf.getShort(cursor).toInt() and 0xFFFF
+            val cSize = restBuf.getInt(cursor + 4)
+            if (cSize <= 0 || cursor + cSize > restOfFile.size) break
+
+            if (cType == 0x0180) {
+                val count = (cSize - 8) / 4
+                resIdArray = IntArray(count) { i -> restBuf.getInt(cursor + 8 + i * 4) }
+            } else if (cType == 0x0102) {
+                val nameIdx = restBuf.getInt(cursor + 20)
+                if (nameIdx in strings.indices && strings[nameIdx] == "manifest") {
+                    val attrStart = restBuf.getShort(cursor + 24).toInt() and 0xFFFF
+                    val attrSize = restBuf.getShort(cursor + 26).toInt() and 0xFFFF
+                    val attrCount = restBuf.getShort(cursor + 28).toInt() and 0xFFFF
+                    val attrsBase = cursor + 16 + attrStart
+
+                    for (a in 0 until attrCount) {
+                        val aOff = attrsBase + a * attrSize
+                        val attrNameIdx = restBuf.getInt(aOff + 4)
+                        val attrName = strings.getOrNull(attrNameIdx)
+                        val attrResId = resIdArray?.getOrNull(attrNameIdx) ?: 0
+
+                        if (attrResId == 0x0101021b || attrName == "versionCode") {
+                            restBuf.putInt(aOff + 8, -1)
+                            restBuf.putShort(aOff + 12, 8)
+                            restBuf.put(aOff + 14, 0)
+                            restBuf.put(aOff + 15, 0x10)
+                            restBuf.putInt(aOff + 16, newVersionCode)
+                        } else if (attrResId == 0x0101021c || attrName == "versionName") {
+                            restBuf.putInt(aOff + 8, versionNameStrIdx)
+                            restBuf.putShort(aOff + 12, 8)
+                            restBuf.put(aOff + 14, 0)
+                            restBuf.put(aOff + 15, 0x03)
+                            restBuf.putInt(aOff + 16, versionNameStrIdx)
+                        }
+                    }
+                    break
+                }
+            }
+            cursor += cSize
+        }
+
+        val newTotalSize = headerSize + newSpChunkSize + restOfFile.size
+        val out = ByteBuffer.allocate(newTotalSize).order(ByteOrder.LITTLE_ENDIAN)
+        out.put(axml, 0, headerSize)
+        out.putInt(4, newTotalSize)
+
+        out.putShort(0x0001)
+        out.putShort(28)
+        out.putInt(newSpChunkSize)
+        out.putInt(strings.size)
+        out.putInt(styleCount)
+        out.putInt(flags)
+        out.putInt(newStringsStart)
+        out.putInt(newStylesStart)
+
+        val origOffsetsBase = spOffset + 28
+        for (off in newOffsets) out.putInt(off)
+        if (styleCount > 0) {
+            out.put(axml, origOffsetsBase + (strings.size - 1) * 4, styleCount * 4)
+        }
+        out.put(newData.toByteArray())
+        out.put(stylesBytes)
+        out.put(restOfFile)
+
+        return out.array()
+    }
+
     private fun patchResourcesArsc(
         arsc: ByteArray,
         newDrawables: Map<String, String>,
@@ -188,7 +315,6 @@ object ApkBuilder {
         val packageCount = buf.getInt(8)
         if (packageCount < 1) return arsc
 
-        // 1. Leer Global String Pool y reemplazar "CustomIconPackName" con el nombre real del paquete
         val globalSpOffset = tableHeaderSize
         if (buf.getShort(globalSpOffset).toInt() != 0x0001) return arsc
         val globalSpChunkSize = buf.getInt(globalSpOffset + 4)
@@ -207,7 +333,6 @@ object ApkBuilder {
         }
         val newGlobalSpBytes = buildStringPoolChunk(globalStrings)
 
-        // 2. Localizar RES_TABLE_PACKAGE_TYPE (0x0200)
         val pkgOffset = globalSpOffset + globalSpChunkSize
         if (buf.getShort(pkgOffset).toInt() != 0x0200) return arsc
         val pkgHeaderSize = buf.getShort(pkgOffset + 2).toInt()
@@ -221,7 +346,6 @@ object ApkBuilder {
         val drawableTypeId = typeStrings.indexOf("drawable") + 1
         if (drawableTypeId <= 0) return arsc
 
-        // 3. Leer Key String Pool
         val keyStringsOffset = pkgOffset + keyStringsRel
         val keyStringsChunkSize = buf.getInt(keyStringsOffset + 4)
         val keyStrings = readStringPool(arsc, keyStringsOffset).toMutableList()
@@ -233,7 +357,6 @@ object ApkBuilder {
         }
         val newKeySpBytes = buildStringPoolChunk(keyStrings)
 
-        // 4. Expandir el tipo 'drawable' si hay iconos nuevos
         val pkgBodyStart = keyStringsOffset + keyStringsChunkSize
         val pkgEnd = pkgOffset + pkgChunkSize
         val newPkgBody = ByteArrayOutputStream()
@@ -311,7 +434,6 @@ object ApkBuilder {
             cursor += cSize
         }
 
-        // 5. Reensamblar Package y archivo resources.arsc completo
         val newTypeStringsRel = pkgHeaderSize
         val newKeyStringsRel = newTypeStringsRel + typeStringsChunkSize
         val pkgBodyBytes = newPkgBody.toByteArray()
