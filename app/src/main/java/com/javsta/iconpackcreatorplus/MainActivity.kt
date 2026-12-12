@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -769,9 +770,20 @@ fun AppIconEditorScreen(
 
         AlertDialog(
             onDismissRequest = { showInstalledAppPicker = false },
-            title = { Text("Seleccionar aplicación instalada") },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.84f),
+            title = {
+                Text(
+                    text = "Seleccionar aplicación instalada",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxSize()) {
                     OutlinedTextField(
                         value = appPickerSearch,
                         onValueChange = { appPickerSearch = it },
@@ -788,7 +800,7 @@ fun AppIconEditorScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 340.dp)
+                            .weight(1f)
                     ) {
                         items(filteredApps, key = { it.id }) { app ->
                             val appIconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.id) {
