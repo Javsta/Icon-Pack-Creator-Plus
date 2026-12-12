@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -133,9 +135,12 @@ fun IconPackCreatorPlusApp(
     var packName by remember { mutableStateOf(savedProject.packName) }
     var generatedPackageName by remember { mutableStateOf(savedProject.generatedPackageName) }
     var generatedActivityName by remember { mutableStateOf(savedProject.generatedActivityName) }
+    var generatedVersionCode by remember { mutableStateOf(savedProject.versionCode.toString()) }
+    var generatedVersionName by remember { mutableStateOf(savedProject.versionName) }
     var packLauncherIconUri by remember { mutableStateOf(savedProject.packLauncherIconUri) }
 
     var showApkBottomSheet by remember { mutableStateOf(false) }
+    var showDeleteProjectConfirm by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var searchQuery by remember { mutableStateOf("") }
@@ -155,6 +160,8 @@ fun IconPackCreatorPlusApp(
             packName = packName,
             generatedPackageName = generatedPackageName,
             generatedActivityName = generatedActivityName,
+            versionCode = generatedVersionCode.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+            versionName = generatedVersionName.ifBlank { "1.0" },
             packLauncherIconUri = packLauncherIconUri,
             mappings = mappings.toMap()
         )
@@ -284,6 +291,55 @@ fun IconPackCreatorPlusApp(
         )
     }
 
+    if (showDeleteProjectConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteProjectConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text("¿Borrar proyecto actual?")
+            },
+            text = {
+                Text("Se eliminarán todos los iconos asignados, los iconos personalizados y la configuración guardada del proyecto.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    onClick = {
+                        ProjectStorage.clearProject(context)
+                        mappings.clear()
+                        packName = "Mi Paquete Plus"
+                        generatedPackageName = "com.javsta.mipaqueteplus"
+                        generatedActivityName = ".MainActivity"
+                        generatedVersionCode = "1"
+                        generatedVersionName = "1.0"
+                        packLauncherIconUri = null
+                        searchQuery = ""
+                        showDeleteProjectConfirm = false
+                        showApkBottomSheet = false
+                        Toast.makeText(context, "Proyecto borrado", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Borrar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteProjectConfirm = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     if (showApkBottomSheet) {
         ModalBottomSheet(
             onDismissRequest = { showApkBottomSheet = false },
@@ -292,6 +348,7 @@ fun IconPackCreatorPlusApp(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
             ) {
@@ -421,6 +478,39 @@ fun IconPackCreatorPlusApp(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = generatedVersionCode,
+                        onValueChange = { input ->
+                            val digitsOnly = input.filter { it.isDigit() }
+                            generatedVersionCode = digitsOnly
+                            persistAll()
+                        },
+                        label = { Text("Version Code") },
+                        placeholder = { Text("1") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = generatedVersionName,
+                        onValueChange = {
+                            generatedVersionName = it
+                            persistAll()
+                        },
+                        label = { Text("Version Name") },
+                        placeholder = { Text("1.0") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
@@ -431,6 +521,27 @@ fun IconPackCreatorPlusApp(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Listo")
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    onClick = { showDeleteProjectConfirm = true },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Borrar proyecto")
                 }
             }
         }
@@ -488,6 +599,8 @@ fun IconPackCreatorPlusApp(
                                                 packName = packName,
                                                 targetPackageName = generatedPackageName,
                                                 targetActivityName = generatedActivityName,
+                                                versionCode = generatedVersionCode.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                                versionName = generatedVersionName.ifBlank { "1.0" },
                                                 packLauncherIconUri = packLauncherIconUri,
                                                 mappings = mappings.values.toList()
                                             )
