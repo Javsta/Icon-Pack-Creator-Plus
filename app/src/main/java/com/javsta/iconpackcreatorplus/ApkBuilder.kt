@@ -878,4 +878,3 @@ object ApkBuilder {
         }
     }
 }
-```[cite: 9, 10]
