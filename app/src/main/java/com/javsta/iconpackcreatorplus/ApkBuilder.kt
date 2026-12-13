@@ -75,8 +75,6 @@ object ApkBuilder {
         val safeName = displayPackName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "IconPack" }
         val outputFileName = "${safeName}.apk"
         val cleanPkg = targetPackageName.trim().ifEmpty { "com.javsta.custom.iconpack" }
-        val rawAct = targetActivityName.trim().ifEmpty { ".MainActivity" }
-        val fullActivity = if (rawAct.startsWith(".")) "$cleanPkg$rawAct" else rawAct
         val safeVersionCode = versionCode.coerceAtLeast(1)
         val safeVersionName = versionName.trim().ifEmpty { "1.0" }
 
@@ -110,7 +108,6 @@ object ApkBuilder {
             val withStrings = patchBinaryManifestStrings(
                 manifestBytes,
                 mapOf(
-                    "com.javsta.generated.iconpack.MainActivity" to fullActivity,
                     "com.javsta.generated.iconpack" to cleanPkg,
                     "CustomIconPackName" to displayPackName
                 )
@@ -881,3 +878,4 @@ object ApkBuilder {
         }
     }
 }
+```[cite: 9, 10]
