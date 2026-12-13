@@ -48,6 +48,8 @@ jobs:
           mkdir -p template_build/res/xml
           mkdir -p template_build/res/values
           mkdir -p template_build/res/drawable
+          mkdir -p template_build/src/com/javsta/generated/iconpack
+          mkdir -p template_build/classes
           BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
           ANDROID_JAR=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)/android.jar
 
@@ -86,12 +88,12 @@ jobs:
               <application
                   android:label="@string/app_name"
                   android:icon="@drawable/ic_pack_launcher"
-                  android:roundIcon="@drawable/ic_pack_launcher"
-                  android:hasCode="false">
+                  android:roundIcon="@drawable/ic_pack_launcher">
                   <activity
                       android:name="com.javsta.generated.iconpack.MainActivity"
                       android:label="@string/app_name"
-                      android:exported="true">
+                      android:exported="true"
+                      android:theme="@android:style/Theme.DeviceDefault.DayNight">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -123,8 +125,151 @@ jobs:
           <resources></resources>
           EOF
 
+          cat << 'EOF' > template_build/src/com/javsta/generated/iconpack/MainActivity.java
+          package com.javsta.generated.iconpack;
+
+          import android.app.Activity;
+          import android.content.res.Configuration;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import org.xmlpull.v1.XmlPullParser;
+          import org.xmlpull.v1.XmlPullParserFactory;
+          import java.io.InputStream;
+          import java.util.HashSet;
+          import java.util.Set;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                  boolean isDark = (nightMode == Configuration.UI_MODE_NIGHT_YES);
+
+                  int bgColor = isDark ? Color.parseColor("#121316") : Color.parseColor("#F2F3F5");
+                  int cardColor = isDark ? Color.parseColor("#1E2025") : Color.WHITE;
+                  int titleColor = isDark ? Color.parseColor("#F4F5F7") : Color.parseColor("#14151A");
+                  int subColor = isDark ? Color.parseColor("#A0A6B2") : Color.parseColor("#5C6270");
+                  int accentColor = Color.parseColor("#4F46E5");
+
+                  float density = getResources().getDisplayMetrics().density;
+                  int p24 = (int) (24 * density);
+                  int p16 = (int) (16 * density);
+                  int p12 = (int) (12 * density);
+                  int p8 = (int) (8 * density);
+                  int iconSize = (int) (84 * density);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setBackgroundColor(bgColor);
+                  root.setPadding(p24, p24, p24, p24);
+
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setGravity(Gravity.CENTER_HORIZONTAL);
+                  card.setPadding(p24, p24, p24, p24);
+                  GradientDrawable cardBg = new GradientDrawable();
+                  cardBg.setColor(cardColor);
+                  cardBg.setCornerRadius(20 * density);
+                  card.setBackground(cardBg);
+
+                  ImageView iconView = new ImageView(this);
+                  int launcherResId = getResources().getIdentifier("ic_pack_launcher", "drawable", getPackageName());
+                  if (launcherResId != 0) {
+                      iconView.setImageResource(launcherResId);
+                  }
+                  LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(iconSize, iconSize);
+                  iconParams.bottomMargin = p16;
+                  card.addView(iconView, iconParams);
+
+                  TextView titleView = new TextView(this);
+                  titleView.setText(getApplicationInfo().loadLabel(getPackageManager()));
+                  titleView.setTextColor(titleColor);
+                  titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+                  titleView.setTypeface(null, Typeface.BOLD);
+                  titleView.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.WRAP_CONTENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  titleParams.bottomMargin = p12;
+                  card.addView(titleView, titleParams);
+
+                  int iconCount = countPackIcons();
+
+                  TextView countView = new TextView(this);
+                  countView.setText(String.valueOf(iconCount));
+                  countView.setTextColor(accentColor);
+                  countView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44);
+                  countView.setTypeface(null, Typeface.BOLD);
+                  countView.setGravity(Gravity.CENTER);
+                  card.addView(countView);
+
+                  TextView labelView = new TextView(this);
+                  labelView.setText(iconCount == 1 ? "icono incluido en este paquete" : "iconos incluidos en este paquete");
+                  labelView.setTextColor(subColor);
+                  labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  labelView.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.WRAP_CONTENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  labelParams.bottomMargin = p16;
+                  card.addView(labelView, labelParams);
+
+                  TextView hintView = new TextView(this);
+                  hintView.setText("Aplica este paquete desde los ajustes de tu launcher.");
+                  hintView.setTextColor(subColor);
+                  hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  hintView.setGravity(Gravity.CENTER);
+                  hintView.setPadding(p8, p8, p8, 0);
+                  card.addView(hintView);
+
+                  LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  root.addView(card, cardParams);
+
+                  setContentView(root);
+              }
+
+              private int countPackIcons() {
+                  Set<String> uniqueDrawables = new HashSet<>();
+                  try (InputStream is = getAssets().open("drawable.xml")) {
+                      XmlPullParser parser = XmlPullParserFactory.newInstance().newPullParser();
+                      parser.setInput(is, "UTF-8");
+                      int event = parser.getEventType();
+                      while (event != XmlPullParser.END_DOCUMENT) {
+                          if (event == XmlPullParser.START_TAG && "item".equals(parser.getName())) {
+                              String drawable = parser.getAttributeValue(null, "drawable");
+                              if (drawable != null && !drawable.isEmpty()) {
+                                  uniqueDrawables.add(drawable);
+                              }
+                          }
+                          event = parser.next();
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  return uniqueDrawables.size();
+              }
+          }
+          EOF
+
+          javac -source 1.8 -target 1.8 -cp "$ANDROID_JAR" -d template_build/classes template_build/src/com/javsta/generated/iconpack/MainActivity.java
+          "$BUILD_TOOLS/d8" --min-api 21 --output template_build template_build/classes/com/javsta/generated/iconpack/MainActivity.class
+
           $BUILD_TOOLS/aapt2 compile --no-crunch --dir template_build/res -o template_build/res.zip
           $BUILD_TOOLS/aapt2 link -o app/src/main/assets/template.apk -I $ANDROID_JAR --manifest template_build/AndroidManifest.xml template_build/res.zip
+          zip -j app/src/main/assets/template.apk template_build/classes.dex
 
       - name: Instalar Gradle y compilar Debug APK
         run: |
