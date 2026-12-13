@@ -39,7 +39,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -141,6 +143,7 @@ fun IconPackCreatorPlusApp(
 
     var showApkBottomSheet by remember { mutableStateOf(false) }
     var showDeleteProjectConfirm by remember { mutableStateOf(false) }
+    var isBackingUpOrRestoring by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var searchQuery by remember { mutableStateOf("") }
@@ -165,6 +168,73 @@ fun IconPackCreatorPlusApp(
             packLauncherIconUri = packLauncherIconUri,
             mappings = mappings.toMap()
         )
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { destUri: Uri? ->
+        if (destUri != null) {
+            isBackingUpOrRestoring = true
+            scope.launch {
+                try {
+                    persistAll()
+                    withContext(Dispatchers.IO) {
+                        ProjectStorage.exportProjectBackupZip(context, destUri)
+                    }
+                    Toast.makeText(
+                        context,
+                        "Copia de seguridad guardada con éxito",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Error al guardar respaldo: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } finally {
+                    isBackingUpOrRestoring = false
+                }
+            }
+        }
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { sourceUri: Uri? ->
+        if (sourceUri != null) {
+            isBackingUpOrRestoring = true
+            scope.launch {
+                try {
+                    val restored = withContext(Dispatchers.IO) {
+                        ProjectStorage.restoreProjectBackupZip(context, sourceUri)
+                    }
+                    packName = restored.packName
+                    generatedPackageName = restored.generatedPackageName
+                    generatedActivityName = restored.generatedActivityName
+                    generatedVersionCode = restored.versionCode.toString()
+                    generatedVersionName = restored.versionName
+                    packLauncherIconUri = restored.packLauncherIconUri
+                    mappings.clear()
+                    mappings.putAll(restored.mappings)
+                    searchQuery = ""
+                    showApkBottomSheet = false
+                    Toast.makeText(
+                        context,
+                        "Proyecto restaurado (${restored.mappings.size} iconos)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Error al restaurar respaldo: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } finally {
+                    isBackingUpOrRestoring = false
+                }
+            }
+        }
     }
 
     val packIconPicker = rememberLauncherForActivityResult(
@@ -523,11 +593,62 @@ fun IconPackCreatorPlusApp(
                     Text("Listo")
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Copia de seguridad del proyecto",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        enabled = !isBackingUpOrRestoring,
+                        onClick = {
+                            val safeZipName = packName.trim()
+                                .ifEmpty { "IconPackBackup" }
+                                .replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".zip"
+                            backupExportLauncher.launch(safeZipName)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderZip,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Crear ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        enabled = !isBackingUpOrRestoring,
+                        onClick = {
+                            backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Restore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restaurar ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedButton(
+                    enabled = !isBackingUpOrRestoring,
                     onClick = { showDeleteProjectConfirm = true },
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
