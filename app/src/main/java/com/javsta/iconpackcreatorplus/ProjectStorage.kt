@@ -6,6 +6,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 data class SavedProjectConfig(
     val packName: String,
@@ -56,6 +59,191 @@ object ProjectStorage {
         val iconsDir = File(context.filesDir, ICONS_DIR)
         if (iconsDir.exists()) {
             iconsDir.deleteRecursively()
+        }
+    }
+
+    fun exportProjectBackupZip(context: Context, destZipUri: Uri) {
+        val current = loadProject(context)
+        val addedEntries = mutableSetOf<String>()
+
+        context.contentResolver.openOutputStream(destZipUri)?.use { rawOut ->
+            ZipOutputStream(rawOut).use { zos ->
+                var launcherEntryName = ""
+                current.packLauncherIconUri?.let { uri ->
+                    val file = File(uri.path ?: "")
+                    if (file.exists()) {
+                        launcherEntryName = "icons/pack_launcher_${file.name}"
+                        if (addedEntries.add(launcherEntryName)) {
+                            zos.putNextEntry(ZipEntry(launcherEntryName))
+                            file.inputStream().use { it.copyTo(zos) }
+                            zos.closeEntry()
+                        }
+                    }
+                }
+
+                val mappingsArray = JSONArray()
+                for (mapping in current.mappings.values) {
+                    var iconEntryName = ""
+                    mapping.imageUri?.let { uri ->
+                        val file = File(uri.path ?: "")
+                        if (file.exists()) {
+                            iconEntryName = "icons/${file.name}"
+                            if (addedEntries.add(iconEntryName)) {
+                                zos.putNextEntry(ZipEntry(iconEntryName))
+                                file.inputStream().use { it.copyTo(zos) }
+                                zos.closeEntry()
+                            }
+                        }
+                    }
+
+                    val targetsArray = JSONArray()
+                    for (t in mapping.targets) {
+                        targetsArray.put(
+                            JSONObject().apply {
+                                put("packageName", t.packageName)
+                                put("activityName", t.activityName)
+                            }
+                        )
+                    }
+
+                    mappingsArray.put(
+                        JSONObject().apply {
+                            put("appId", mapping.appId)
+                            put("appName", mapping.appName)
+                            put("drawableName", mapping.drawableName)
+                            put("zipIconPath", iconEntryName)
+                            put("targets", targetsArray)
+                        }
+                    )
+                }
+
+                val backupJson = JSONObject().apply {
+                    put("backupVersion", 1)
+                    put("packName", current.packName)
+                    put("generatedPackageName", current.generatedPackageName)
+                    put("generatedActivityName", current.generatedActivityName)
+                    put("versionCode", current.versionCode)
+                    put("versionName", current.versionName)
+                    put("zipLauncherIconPath", launcherEntryName)
+                    put("mappings", mappingsArray)
+                }
+
+                zos.putNextEntry(ZipEntry(STATE_FILE))
+                zos.write(backupJson.toString(2).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        } ?: throw IllegalStateException("No se pudo abrir el archivo destino para guardar el respaldo.")
+    }
+
+    fun restoreProjectBackupZip(context: Context, sourceZipUri: Uri): SavedProjectConfig {
+        val tempDir = File(context.cacheDir, "restore_backup_${System.currentTimeMillis()}")
+        if (tempDir.exists()) tempDir.deleteRecursively()
+        tempDir.mkdirs()
+
+        try {
+            context.contentResolver.openInputStream(sourceZipUri)?.use { rawIn ->
+                ZipInputStream(rawIn).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val outFile = File(tempDir, entry.name)
+                            if (!outFile.canonicalPath.startsWith(tempDir.canonicalPath)) {
+                                throw SecurityException("Entrada ZIP inválida: ${entry.name}")
+                            }
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { out ->
+                                zis.copyTo(out)
+                            }
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            } ?: throw IllegalStateException("No se pudo leer el archivo ZIP seleccionado.")
+
+            val stateJsonFile = File(tempDir, STATE_FILE)
+            if (!stateJsonFile.exists()) {
+                throw IllegalArgumentException("El archivo ZIP no contiene un proyecto válido de Icon Pack Plus.")
+            }
+
+            val root = JSONObject(stateJsonFile.readText(Charsets.UTF_8))
+            clearProject(context)
+
+            val iconsDir = File(context.filesDir, ICONS_DIR)
+            if (!iconsDir.exists()) iconsDir.mkdirs()
+
+            val packName = root.optString("packName", "Mi Paquete Plus")
+            val genPkg = root.optString("generatedPackageName", "com.javsta.mipaqueteplus")
+            val genAct = root.optString("generatedActivityName", ".MainActivity")
+            val verCode = root.optInt("versionCode", 1).coerceAtLeast(1)
+            val verName = root.optString("versionName", "1.0").ifBlank { "1.0" }
+
+            var restoredPackLauncherUri: Uri? = null
+            val zipLauncherPath = root.optString("zipLauncherIconPath", "")
+            if (zipLauncherPath.isNotEmpty()) {
+                val extractedLauncher = File(tempDir, zipLauncherPath)
+                if (extractedLauncher.exists()) {
+                    val destLauncher = File(iconsDir, "pack_launcher_icon_${System.currentTimeMillis()}.png")
+                    extractedLauncher.copyTo(destLauncher, overwrite = true)
+                    restoredPackLauncherUri = Uri.fromFile(destLauncher)
+                }
+            }
+
+            val restoredMappings = mutableMapOf<String, IconMapping>()
+            val mappingsArray = root.optJSONArray("mappings") ?: JSONArray()
+            for (i in 0 until mappingsArray.length()) {
+                val obj = mappingsArray.getJSONObject(i)
+                val appId = obj.getString("appId")
+                val appName = obj.optString("appName", "")
+                val drawableName = obj.getString("drawableName")
+                val zipIconPath = obj.optString("zipIconPath", "")
+
+                var restoredIconUri: Uri? = null
+                if (zipIconPath.isNotEmpty()) {
+                    val extractedIcon = File(tempDir, zipIconPath)
+                    if (extractedIcon.exists()) {
+                        val destIcon = File(iconsDir, "${drawableName}_${System.currentTimeMillis()}_$i.png")
+                        extractedIcon.copyTo(destIcon, overwrite = true)
+                        restoredIconUri = Uri.fromFile(destIcon)
+                    }
+                }
+
+                val targetsList = mutableListOf<ComponentTarget>()
+                val targetsArray = obj.optJSONArray("targets") ?: JSONArray()
+                for (j in 0 until targetsArray.length()) {
+                    val tObj = targetsArray.getJSONObject(j)
+                    targetsList.add(
+                        ComponentTarget(
+                            packageName = tObj.getString("packageName"),
+                            activityName = tObj.getString("activityName")
+                        )
+                    )
+                }
+
+                if (restoredIconUri != null || targetsList.size > 1 || appId.startsWith("custom_")) {
+                    restoredMappings[appId] = IconMapping(
+                        appId = appId,
+                        appName = appName,
+                        drawableName = drawableName,
+                        imageUri = restoredIconUri,
+                        targets = targetsList
+                    )
+                }
+            }
+
+            saveProject(
+                context = context,
+                packName = packName,
+                generatedPackageName = genPkg,
+                generatedActivityName = genAct,
+                versionCode = verCode,
+                versionName = verName,
+                packLauncherIconUri = restoredPackLauncherUri,
+                mappings = restoredMappings
+            )
+
+            return loadProject(context)
+        } finally {
+            tempDir.deleteRecursively()
         }
     }
 
@@ -162,7 +350,7 @@ object ProjectStorage {
                     )
                 }
 
-                if (parsedUri != null || targetsList.size > 1) {
+                if (parsedUri != null || targetsList.size > 1 || appId.startsWith("custom_")) {
                     loadedMappings[appId] = IconMapping(
                         appId = appId,
                         appName = appName,
