@@ -1583,6 +1583,7 @@ fun DynamicClockEditorScreen(
     var hourUri by remember { mutableStateOf(initialClock.hourUri) }
     var minuteUri by remember { mutableStateOf(initialClock.minuteUri) }
     var secondUri by remember { mutableStateOf(initialClock.secondUri) }
+    var centerUri by remember { mutableStateOf(initialClock.centerUri) }
 
     val defaultClockTargets = remember(installedApps) {
         val detected = installedApps
@@ -1628,7 +1629,8 @@ fun DynamicClockEditorScreen(
         bg: Uri? = backgroundUri,
         hr: Uri? = hourUri,
         min: Uri? = minuteUri,
-        sec: Uri? = secondUri
+        sec: Uri? = secondUri,
+        ctr: Uri? = centerUri
     ) {
         val validTargets = targets.filter {
             it.packageName.isNotBlank() && it.activityName.isNotBlank()
@@ -1639,6 +1641,7 @@ fun DynamicClockEditorScreen(
                 hourUri = hr,
                 minuteUri = min,
                 secondUri = sec,
+                centerUri = ctr,
                 targets = validTargets
             )
         )
@@ -1666,6 +1669,10 @@ fun DynamicClockEditorScreen(
                 "second" -> {
                     secondUri = saved
                     persistClock(sec = saved)
+                }
+                "center" -> {
+                    centerUri = saved
+                    persistClock(ctr = saved)
                 }
             }
         }
@@ -1876,14 +1883,15 @@ fun DynamicClockEditorScreen(
                     }
                 },
                 actions = {
-                    if (backgroundUri != null || hourUri != null || minuteUri != null || secondUri != null) {
+                    if (backgroundUri != null || hourUri != null || minuteUri != null || secondUri != null || centerUri != null) {
                         IconButton(
                             onClick = {
                                 backgroundUri = null
                                 hourUri = null
                                 minuteUri = null
                                 secondUri = null
-                                persistClock(bg = null, hr = null, min = null, sec = null)
+                                centerUri = null
+                                persistClock(bg = null, hr = null, min = null, sec = null, ctr = null)
                                 Toast.makeText(context, "Capas del reloj limpiadas", Toast.LENGTH_SHORT).show()
                             }
                         ) {
@@ -1965,6 +1973,14 @@ fun DynamicClockEditorScreen(
                                     .rotate(180f)
                             )
                         }
+                        if (centerUri != null) {
+                            AsyncImage(
+                                model = centerUri,
+                                contentDescription = "Centro",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -1979,10 +1995,11 @@ fun DynamicClockEditorScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             val layers = listOf(
-                Triple("bg", "Fondo / Esfera del reloj (Obligatorio)", backgroundUri),
-                Triple("hour", "Manecilla de hora", hourUri),
-                Triple("minute", "Manecilla de minuto", minuteUri),
-                Triple("second", "Manecilla de segundo (Opcional)", secondUri)
+                Triple("bg", "1. Fondo / Esfera del reloj (Obligatorio)", backgroundUri),
+                Triple("hour", "2. Manecilla de hora", hourUri),
+                Triple("minute", "3. Manecilla de minuto", minuteUri),
+                Triple("second", "4. Manecilla de segundo (Opcional)", secondUri),
+                Triple("center", "5. Centro del reloj (Opcional)", centerUri)
             )
 
             layers.forEach { (key, title, uri) ->
@@ -2064,6 +2081,10 @@ fun DynamicClockEditorScreen(
                                         "second" -> {
                                             secondUri = null
                                             persistClock(sec = null)
+                                        }
+                                        "center" -> {
+                                            centerUri = null
+                                            persistClock(ctr = null)
                                         }
                                     }
                                 }
