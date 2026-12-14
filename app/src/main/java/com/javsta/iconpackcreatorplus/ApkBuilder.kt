@@ -49,6 +49,12 @@ data class IconMapping(
     val targets: List<ComponentTarget>
 )
 
+data class DynamicCalendarConfig(
+    val prefix: String = "ic_calendar_",
+    val dayUris: Map<Int, Uri> = emptyMap(),
+    val targets: List<ComponentTarget> = emptyList()
+)
+
 object ApkBuilder {
 
     fun buildAndSignIconPackApk(
@@ -59,7 +65,8 @@ object ApkBuilder {
         versionCode: Int = 1,
         versionName: String = "1.0",
         packLauncherIconUri: Uri?,
-        mappings: List<IconMapping>
+        mappings: List<IconMapping>,
+        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
     ): String {
         val activeMappings = mappings
             .filter { it.imageUri != null && it.targets.isNotEmpty() }
@@ -70,6 +77,20 @@ object ApkBuilder {
                     .let { if (it.isEmpty() || !it[0].isLetter()) "ic_$it" else it }
                 item.copy(drawableName = "${cleanResName}_$index")
             }
+
+        val cleanCalendarPrefix = dynamicCalendar.prefix
+            .lowercase()
+            .replace(Regex("[^a-z0-9_]"), "_")
+            .let { if (it.isEmpty() || !it[0].isLetter()) "ic_calendar_" else if (it.endsWith("_")) it else "${it}_" }
+
+        val validCalendarDays = dynamicCalendar.dayUris
+            .filterKeys { it in 1..31 }
+            .toSortedMap()
+
+        val validCalendarTargets = dynamicCalendar.targets
+            .filter { it.packageName.isNotBlank() && it.activityName.isNotBlank() }
+
+        val hasActiveCalendar = validCalendarDays.isNotEmpty() && validCalendarTargets.isNotEmpty()
 
         val displayPackName = packName.trim().ifEmpty { "Icon Pack" }
         val safeName = displayPackName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "IconPack" }
@@ -119,10 +140,23 @@ object ApkBuilder {
             )
         }
 
-        // 4. Registrar dinámicamente TODOS los iconos reales Y el nombre del paquete (@string/app_name) en resources.arsc
-        val iconAssetPaths = activeMappings.associate { item ->
-            item.drawableName to "res/drawable-nodpi/${item.drawableName}.png"
+        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario 1..31) y el nombre del paquete en resources.arsc
+        val iconAssetPaths = linkedMapOf<String, String>()
+        for (item in activeMappings) {
+            iconAssetPaths[item.drawableName] = "res/drawable-nodpi/${item.drawableName}.png"
         }
+
+        val activeCalendarDrawables = mutableListOf<String>()
+        if (hasActiveCalendar) {
+            for ((day, uri) in validCalendarDays) {
+                val resName = "${cleanCalendarPrefix}$day"
+                val pngBytes = decodeToStandardPngBytes(context, uri, 192) ?: continue
+                templateEntries["res/drawable-nodpi/${resName}.png"] = pngBytes
+                iconAssetPaths[resName] = "res/drawable-nodpi/${resName}.png"
+                activeCalendarDrawables.add(resName)
+            }
+        }
+
         templateEntries["resources.arsc"]?.let { arscBytes ->
             templateEntries["resources.arsc"] = patchResourcesArsc(
                 arsc = arscBytes,
@@ -132,13 +166,19 @@ object ApkBuilder {
         }
 
         // 5. Escribir appfilter.xml y drawable.xml
-        val appFilterText = generateAppFilterXml(activeMappings)
-        val drawableText = generateDrawableXml(activeMappings)
+        val effectiveCalendar = if (activeCalendarDrawables.isNotEmpty()) {
+            dynamicCalendar.copy(prefix = cleanCalendarPrefix, targets = validCalendarTargets)
+        } else {
+            DynamicCalendarConfig()
+        }
+
+        val appFilterText = generateAppFilterXml(activeMappings, effectiveCalendar)
+        val drawableText = generateDrawableXml(activeMappings, activeCalendarDrawables)
 
         templateEntries["assets/appfilter.xml"] = appFilterText.toByteArray(Charsets.UTF_8)
         templateEntries["assets/drawable.xml"] = drawableText.toByteArray(Charsets.UTF_8)
-        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(activeMappings)
-        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(activeMappings)
+        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(activeMappings, effectiveCalendar)
+        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(activeMappings, activeCalendarDrawables)
 
         // 6. Escribir cada PNG real en res/drawable-nodpi/<drawableName>.png
         for (item in activeMappings) {
@@ -147,11 +187,11 @@ object ApkBuilder {
             templateEntries["res/drawable-nodpi/${item.drawableName}.png"] = pngBytes
         }
 
-        // 7. Empaquetar APK sin firmar (resources.arsc y .png STORED sin compresión)
+        // 7. Empaquetar APK sin firmar (resources.arsc, classes.dex y .png STORED sin compresión)
         ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
             for ((name, data) in templateEntries) {
                 val entry = ZipEntry(name)
-                if (name == "resources.arsc" || name.endsWith(".png")) {
+                if (name == "resources.arsc" || name == "classes.dex" || name.endsWith(".png")) {
                     entry.method = ZipEntry.STORED
                     entry.size = data.size.toLong()
                     entry.compressedSize = data.size.toLong()
@@ -527,11 +567,25 @@ object ApkBuilder {
         }
     }
 
-    private fun generateAppFilterXml(mappings: List<IconMapping>): String {
+    private fun generateAppFilterXml(
+        mappings: List<IconMapping>,
+        dynamicCalendar: DynamicCalendarConfig
+    ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
         sb.append("<resources>\n")
         sb.append("    <scale factor=\"1.0\" />\n\n")
+
+        if (dynamicCalendar.targets.isNotEmpty()) {
+            sb.append("    <!-- Calendario Dinámico -->\n")
+            for (target in dynamicCalendar.targets) {
+                if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
+                    sb.append("    <calendar component=\"${target.toComponentInfo()}\" prefix=\"${dynamicCalendar.prefix}\" />\n")
+                }
+            }
+            sb.append("\n")
+        }
+
         for (item in mappings) {
             sb.append("    <!-- ${item.appName} -->\n")
             for (target in item.targets) {
@@ -544,11 +598,20 @@ object ApkBuilder {
         return sb.toString()
     }
 
-    private fun generateDrawableXml(mappings: List<IconMapping>): String {
+    private fun generateDrawableXml(
+        mappings: List<IconMapping>,
+        calendarDrawables: List<String>
+    ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
         sb.append("<resources>\n")
         sb.append("    <version>1</version>\n")
+        if (calendarDrawables.isNotEmpty()) {
+            sb.append("    <category title=\"Calendario Dinámico\" />\n")
+            for (calDrawable in calendarDrawables) {
+                sb.append("    <item drawable=\"$calDrawable\" />\n")
+            }
+        }
         sb.append("    <category title=\"Personalizados\" />\n")
         for (item in mappings) {
             sb.append("    <item drawable=\"${item.drawableName}\" />\n")
@@ -557,7 +620,10 @@ object ApkBuilder {
         return sb.toString()
     }
 
-    private fun buildBinaryAppFilterXml(mappings: List<IconMapping>): ByteArray {
+    private fun buildBinaryAppFilterXml(
+        mappings: List<IconMapping>,
+        dynamicCalendar: DynamicCalendarConfig
+    ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
         fun idxOf(s: String): Int = stringMap.getOrPut(s) {
@@ -568,11 +634,24 @@ object ApkBuilder {
         val idxFactor = idxOf("factor")
         val idxComponent = idxOf("component")
         val idxDrawable = idxOf("drawable")
+        val idxPrefix = idxOf("prefix")
 
         val idxResources = idxOf("resources")
         val idxScale = idxOf("scale")
         val idxFactorVal = idxOf("1.0")
+        val idxCalendar = idxOf("calendar")
         val idxItem = idxOf("item")
+
+        data class CalendarEntry(val compIdx: Int, val prefixIdx: Int)
+        val calendarEntries = mutableListOf<CalendarEntry>()
+        if (dynamicCalendar.targets.isNotEmpty()) {
+            val prefIdx = idxOf(dynamicCalendar.prefix)
+            for (t in dynamicCalendar.targets) {
+                if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
+                    calendarEntries.add(CalendarEntry(idxOf(t.toComponentInfo()), prefIdx))
+                }
+            }
+        }
 
         data class ItemEntry(val compIdx: Int, val drawIdx: Int)
         val items = mutableListOf<ItemEntry>()
@@ -586,13 +665,18 @@ object ApkBuilder {
         }
 
         val spBytes = buildStringPoolChunk(stringList)
-        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0, 0))
+        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0, 0, 0))
 
         val xmlBody = ByteArrayOutputStream()
         var line = 2
         writeStartTag(xmlBody, line++, idxResources, emptyList())
         writeStartTag(xmlBody, line, idxScale, listOf(idxFactor to idxFactorVal))
         writeEndTag(xmlBody, line++, idxScale)
+
+        for (cal in calendarEntries) {
+            writeStartTag(xmlBody, line, idxCalendar, listOf(idxComponent to cal.compIdx, idxPrefix to cal.prefixIdx))
+            writeEndTag(xmlBody, line++, idxCalendar)
+        }
 
         for (item in items) {
             writeStartTag(xmlBody, line, idxItem, listOf(idxComponent to item.compIdx, idxDrawable to item.drawIdx))
@@ -603,7 +687,10 @@ object ApkBuilder {
         return wrapXmlDocument(spBytes, resMapBytes, xmlBody.toByteArray())
     }
 
-    private fun buildBinaryDrawableXml(mappings: List<IconMapping>): ByteArray {
+    private fun buildBinaryDrawableXml(
+        mappings: List<IconMapping>,
+        calendarDrawables: List<String>
+    ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
         fun idxOf(s: String): Int = stringMap.getOrPut(s) {
@@ -616,9 +703,11 @@ object ApkBuilder {
 
         val idxResources = idxOf("resources")
         val idxCategory = idxOf("category")
+        val idxCalTitleVal = idxOf("Calendario Dinámico")
         val idxTitleVal = idxOf("Personalizados")
         val idxItem = idxOf("item")
 
+        val calIndices = calendarDrawables.map { idxOf(it) }
         val drawIndices = mappings.map { idxOf(it.drawableName) }
         val spBytes = buildStringPoolChunk(stringList)
         val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0))
@@ -626,6 +715,16 @@ object ApkBuilder {
         val xmlBody = ByteArrayOutputStream()
         var line = 2
         writeStartTag(xmlBody, line++, idxResources, emptyList())
+
+        if (calIndices.isNotEmpty()) {
+            writeStartTag(xmlBody, line, idxCategory, listOf(idxTitle to idxCalTitleVal))
+            writeEndTag(xmlBody, line++, idxCategory)
+            for (cIdx in calIndices) {
+                writeStartTag(xmlBody, line, idxItem, listOf(idxDrawable to cIdx))
+                writeEndTag(xmlBody, line++, idxItem)
+            }
+        }
+
         writeStartTag(xmlBody, line, idxCategory, listOf(idxTitle to idxTitleVal))
         writeEndTag(xmlBody, line++, idxCategory)
 
