@@ -60,6 +60,7 @@ data class DynamicClockConfig(
     val hourUri: Uri? = null,
     val minuteUri: Uri? = null,
     val secondUri: Uri? = null,
+    val centerUri: Uri? = null,
     val targets: List<ComponentTarget> = emptyList()
 )
 
@@ -154,7 +155,7 @@ object ApkBuilder {
             )
         }
 
-        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario 1..31 + reloj) y el nombre del paquete en resources.arsc
+        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario 1..31 + reloj 5 capas) en resources.arsc
         val iconAssetPaths = linkedMapOf<String, String>()
         for (item in activeMappings) {
             iconAssetPaths[item.drawableName] = "res/drawable-nodpi/${item.drawableName}.png"
@@ -175,6 +176,7 @@ object ApkBuilder {
         var clockHourResName = ""
         var clockMinuteResName = ""
         var clockSecondResName = ""
+        var clockCenterResName = ""
         val activeClockDrawables = mutableListOf<String>()
 
         if (hasActiveClock) {
@@ -211,6 +213,14 @@ object ApkBuilder {
                         activeClockDrawables.add(clockSecondResName)
                     }
                 }
+                dynamicClock.centerUri?.let { uri ->
+                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
+                        clockCenterResName = "ic_clock_center"
+                        templateEntries["res/drawable-nodpi/${clockCenterResName}.png"] = pngBytes
+                        iconAssetPaths[clockCenterResName] = "res/drawable-nodpi/${clockCenterResName}.png"
+                        activeClockDrawables.add(clockCenterResName)
+                    }
+                }
             }
         }
 
@@ -238,7 +248,8 @@ object ApkBuilder {
             clockBgRes = clockBgResName,
             clockHourRes = clockHourResName,
             clockMinuteRes = clockMinuteResName,
-            clockSecondRes = clockSecondResName
+            clockSecondRes = clockSecondResName,
+            clockCenterRes = clockCenterResName
         )
         val drawableText = generateDrawableXml(
             mappings = activeMappings,
@@ -255,7 +266,8 @@ object ApkBuilder {
             clockBgRes = clockBgResName,
             clockHourRes = clockHourResName,
             clockMinuteRes = clockMinuteResName,
-            clockSecondRes = clockSecondResName
+            clockSecondRes = clockSecondResName,
+            clockCenterRes = clockCenterResName
         )
         templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(
             mappings = activeMappings,
@@ -657,7 +669,8 @@ object ApkBuilder {
         clockBgRes: String,
         clockHourRes: String,
         clockMinuteRes: String,
-        clockSecondRes: String
+        clockSecondRes: String,
+        clockCenterRes: String
     ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
@@ -678,11 +691,13 @@ object ApkBuilder {
             sb.append("    <!-- Reloj Dinámico -->\n")
             for (target in clockTargets) {
                 if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
-                    sb.append("    <item component=\"${target.toComponentInfo()}\" drawable=\"$clockBgRes\" />\n")
-                    sb.append("    <dynamic-clock drawable=\"$clockBgRes\"")
+                    val comp = target.toComponentInfo()
+                    sb.append("    <item component=\"$comp\" drawable=\"$clockBgRes\" />\n")
+                    sb.append("    <dynamic-clock component=\"$comp\" drawable=\"$clockBgRes\"")
                     if (clockHourRes.isNotEmpty()) sb.append(" hour=\"$clockHourRes\"")
                     if (clockMinuteRes.isNotEmpty()) sb.append(" minute=\"$clockMinuteRes\"")
                     if (clockSecondRes.isNotEmpty()) sb.append(" second=\"$clockSecondRes\"")
+                    if (clockCenterRes.isNotEmpty()) sb.append(" center=\"$clockCenterRes\"")
                     sb.append(" />\n")
                 }
             }
@@ -737,7 +752,8 @@ object ApkBuilder {
         clockBgRes: String,
         clockHourRes: String,
         clockMinuteRes: String,
-        clockSecondRes: String
+        clockSecondRes: String,
+        clockCenterRes: String
     ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
@@ -753,6 +769,7 @@ object ApkBuilder {
         val idxHour = idxOf("hour")
         val idxMinute = idxOf("minute")
         val idxSecond = idxOf("second")
+        val idxCenter = idxOf("center")
 
         val idxResources = idxOf("resources")
         val idxScale = idxOf("scale")
@@ -779,11 +796,15 @@ object ApkBuilder {
         val clockHourIdx = if (clockHourRes.isNotEmpty()) idxOf(clockHourRes) else -1
         val clockMinuteIdx = if (clockMinuteRes.isNotEmpty()) idxOf(clockMinuteRes) else -1
         val clockSecondIdx = if (clockSecondRes.isNotEmpty()) idxOf(clockSecondRes) else -1
+        val clockCenterIdx = if (clockCenterRes.isNotEmpty()) idxOf(clockCenterRes) else -1
 
+        val clockCompIndices = mutableListOf<Int>()
         if (clockBgIdx >= 0 && clockTargets.isNotEmpty()) {
             for (t in clockTargets) {
                 if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
-                    items.add(ItemEntry(idxOf(t.toComponentInfo()), clockBgIdx))
+                    val compIdx = idxOf(t.toComponentInfo())
+                    clockCompIndices.add(compIdx)
+                    items.add(ItemEntry(compIdx, clockBgIdx))
                 }
             }
         }
@@ -798,7 +819,7 @@ object ApkBuilder {
         }
 
         val spBytes = buildStringPoolChunk(stringList)
-        val resMapBytes = buildResourceMapChunk(IntArray(7) { 0 })
+        val resMapBytes = buildResourceMapChunk(IntArray(8) { 0 })
 
         val xmlBody = ByteArrayOutputStream()
         var line = 2
@@ -811,12 +832,17 @@ object ApkBuilder {
             writeEndTag(xmlBody, line++, idxCalendar)
         }
 
-        if (clockBgIdx >= 0 && clockTargets.isNotEmpty()) {
-            val clockAttrs = mutableListOf(idxDrawable to clockBgIdx)
-            if (clockHourIdx >= 0) clockAttrs.add(idxHour to clockHourIdx)
-            if (clockMinuteIdx >= 0) clockAttrs.add(idxMinute to clockMinuteIdx)
-            if (clockSecondIdx >= 0) clockAttrs.add(idxSecond to clockSecondIdx)
-            repeat(clockTargets.size) {
+        if (clockBgIdx >= 0 && clockCompIndices.isNotEmpty()) {
+            for (compIdx in clockCompIndices) {
+                val clockAttrs = mutableListOf(
+                    idxComponent to compIdx,
+                    idxDrawable to clockBgIdx
+                )
+                if (clockHourIdx >= 0) clockAttrs.add(idxHour to clockHourIdx)
+                if (clockMinuteIdx >= 0) clockAttrs.add(idxMinute to clockMinuteIdx)
+                if (clockSecondIdx >= 0) clockAttrs.add(idxSecond to clockSecondIdx)
+                if (clockCenterIdx >= 0) clockAttrs.add(idxCenter to clockCenterIdx)
+
                 writeStartTag(xmlBody, line, idxDynamicClock, clockAttrs)
                 writeEndTag(xmlBody, line++, idxDynamicClock)
             }
