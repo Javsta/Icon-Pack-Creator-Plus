@@ -1,4 +1,4 @@
-name: Compilar APKIcons
+name: Compilar Icon Pack Creator Plus
 
 on:
   push:
@@ -308,5 +308,5 @@ jobs:
       - name: Subir APK generado
         uses: actions/upload-artifact@v4
         with:
-          name: APKIcons-APK
+          name: IconPackCreatorPlus-APK
           path: app/build/outputs/apk/debug/app-debug.apk
