@@ -139,7 +139,6 @@ jobs:
           import android.view.Gravity;
           import android.view.View;
           import android.view.Window;
-          import android.view.WindowInsetsController;
           import android.view.WindowManager;
           import android.widget.ImageView;
           import android.widget.LinearLayout;
@@ -167,17 +166,11 @@ jobs:
 
                   Window window = getWindow();
                   window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                  window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
                   window.setStatusBarColor(bgColor);
                   window.setNavigationBarColor(bgColor);
 
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                      WindowInsetsController controller = window.getInsetsController();
-                      if (controller != null) {
-                          int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                  | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                          controller.setSystemBarsAppearance(isDark ? 0 : mask, mask);
-                      }
-                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                       View decor = window.getDecorView();
                       int flags = decor.getSystemUiVisibility();
                       if (isDark) {
@@ -300,11 +293,11 @@ jobs:
           EOF
 
           javac -source 1.8 -target 1.8 -cp "$ANDROID_JAR" -d template_build/classes template_build/src/com/javsta/generated/iconpack/MainActivity.java
-          "$BUILD_TOOLS/d8" --min-api 21 --output template_build template_build/classes/com/javsta/generated/iconpack/MainActivity.class
+          "$BUILD_TOOLS/d8" --min-api 21 --output template_build $(find template_build/classes -name "*.class")
 
           $BUILD_TOOLS/aapt2 compile --no-crunch --dir template_build/res -o template_build/res.zip
           $BUILD_TOOLS/aapt2 link -o app/src/main/assets/template.apk -I $ANDROID_JAR --manifest template_build/AndroidManifest.xml template_build/res.zip
-          zip -j app/src/main/assets/template.apk template_build/classes.dex
+          zip -0 -j app/src/main/assets/template.apk template_build/classes.dex
 
       - name: Instalar Gradle y compilar Debug APK
         run: |
