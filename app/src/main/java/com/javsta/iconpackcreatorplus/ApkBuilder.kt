@@ -164,7 +164,8 @@ object ApkBuilder {
         var clockHourRotResName = ""
         var clockMinuteRotResName = ""
         var clockSecondRotResName = ""
-        var clockDynamicLayerResName = ""
+        var clockHandsLayerResName = ""
+        var clockAdaptiveResName = ""
         val activeClockDrawables = mutableListOf<String>()
 
         if (hasActiveClock) {
@@ -219,13 +220,17 @@ object ApkBuilder {
                     }
                 }
 
-                // Drawable <layer-list> nativo para Launcher3 / One4Home / Lawnchair
-                clockDynamicLayerResName = "ic_clock_dynamic"
-                iconAssetPaths[clockDynamicLayerResName] = "res/drawable/${clockDynamicLayerResName}.xml"
+                // Foreground <layer-list> con las manecillas rotables
+                clockHandsLayerResName = "ic_clock_hands_layer"
+                iconAssetPaths[clockHandsLayerResName] = "res/drawable/${clockHandsLayerResName}.xml"
+
+                // <adaptive-icon> principal requerido por ClockDrawableWrapper de Launcher3 / One4Home
+                clockAdaptiveResName = "ic_clock_dynamic"
+                iconAssetPaths[clockAdaptiveResName] = "res/drawable/${clockAdaptiveResName}.xml"
             }
         }
 
-        val clockIdNames = if (clockDynamicLayerResName.isNotEmpty()) {
+        val clockIdNames = if (clockAdaptiveResName.isNotEmpty()) {
             listOf("hour", "minute", "second")
         } else {
             emptyList()
@@ -235,10 +240,10 @@ object ApkBuilder {
         val assignedIdResourceIds = mutableMapOf<String, Int>()
         val assignedIntIds = mutableMapOf<String, Int>()
 
-        val clockIntegerValues = if (clockDynamicLayerResName.isNotEmpty()) {
+        val clockIntegerValues = if (clockAdaptiveResName.isNotEmpty()) {
             val ints = linkedMapOf<String, Int>()
-            // Índices de capa dentro de <layer-list> (0 = fondo)
-            var nextLayerIdx = 1
+            // Dentro de <adaptive-icon>, el <foreground> es un <layer-list> donde las manecillas empiezan en índice 0
+            var nextLayerIdx = 0
             if (clockHourResName.isNotEmpty()) {
                 ints["hour_layer_index"] = nextLayerIdx++
             }
@@ -248,7 +253,6 @@ object ApkBuilder {
             if (clockSecondResName.isNotEmpty()) {
                 ints["second_layer_index"] = nextLayerIdx++
             }
-            // Tus manecillas apuntan a las 12:00 (0°), por lo que la hora base es 0:00:00
             ints["default_hour"] = 0
             ints["default_minute"] = 0
             ints["default_second"] = 0
@@ -270,18 +274,16 @@ object ApkBuilder {
             )
         }
 
-        // 4. Construir los <rotate> binarios para cada manecilla + <layer-list> binario para One4Home / Launcher3
-        if (clockDynamicLayerResName.isNotEmpty()) {
-            val layers = mutableListOf<Pair<Int, Int?>>()
-            val bgId = assignedDrawableIds[clockBgResName] ?: 0
-            if (bgId != 0) layers.add(bgId to null)
+        // 4. Construir <rotate> para cada manecilla + <layer-list> foreground + <adaptive-icon>
+        if (clockAdaptiveResName.isNotEmpty()) {
+            val foregroundLayers = mutableListOf<Pair<Int, Int?>>()
 
             if (clockHourResName.isNotEmpty()) {
                 val hrPngId = assignedDrawableIds[clockHourResName] ?: 0
                 val hrRotId = assignedDrawableIds[clockHourRotResName] ?: 0
                 if (hrPngId != 0 && hrRotId != 0) {
                     templateEntries["res/drawable/${clockHourRotResName}.xml"] = buildBinaryRotateDrawableXml(hrPngId)
-                    layers.add(hrRotId to assignedIdResourceIds["hour"])
+                    foregroundLayers.add(hrRotId to assignedIdResourceIds["hour"])
                 }
             }
             if (clockMinuteResName.isNotEmpty()) {
@@ -289,7 +291,7 @@ object ApkBuilder {
                 val minRotId = assignedDrawableIds[clockMinuteRotResName] ?: 0
                 if (minPngId != 0 && minRotId != 0) {
                     templateEntries["res/drawable/${clockMinuteRotResName}.xml"] = buildBinaryRotateDrawableXml(minPngId)
-                    layers.add(minRotId to assignedIdResourceIds["minute"])
+                    foregroundLayers.add(minRotId to assignedIdResourceIds["minute"])
                 }
             }
             if (clockSecondResName.isNotEmpty()) {
@@ -297,15 +299,24 @@ object ApkBuilder {
                 val secRotId = assignedDrawableIds[clockSecondRotResName] ?: 0
                 if (secPngId != 0 && secRotId != 0) {
                     templateEntries["res/drawable/${clockSecondRotResName}.xml"] = buildBinaryRotateDrawableXml(secPngId)
-                    layers.add(secRotId to assignedIdResourceIds["second"])
+                    foregroundLayers.add(secRotId to assignedIdResourceIds["second"])
                 }
             }
             if (clockCenterResName.isNotEmpty()) {
                 val ctrId = assignedDrawableIds[clockCenterResName] ?: 0
-                if (ctrId != 0) layers.add(ctrId to null)
+                if (ctrId != 0) foregroundLayers.add(ctrId to null)
             }
 
-            templateEntries["res/drawable/${clockDynamicLayerResName}.xml"] = buildBinaryLayerListXml(layers)
+            templateEntries["res/drawable/${clockHandsLayerResName}.xml"] = buildBinaryLayerListXml(foregroundLayers)
+
+            val bgId = assignedDrawableIds[clockBgResName] ?: 0
+            val fgLayerId = assignedDrawableIds[clockHandsLayerResName] ?: 0
+            if (bgId != 0 && fgLayerId != 0) {
+                templateEntries["res/drawable/${clockAdaptiveResName}.xml"] = buildBinaryAdaptiveIconXml(
+                    backgroundDrawableId = bgId,
+                    foregroundDrawableId = fgLayerId
+                )
+            }
         }
 
         // 5. Parchear AndroidManifest.xml binario (cadenas + versionCode + versionName + meta-data Launcher3 clock)
@@ -322,11 +333,11 @@ object ApkBuilder {
                 newVersionCode = safeVersionCode,
                 newVersionName = safeVersionName
             )
-            val clockLayerDrawableId = assignedDrawableIds[clockDynamicLayerResName] ?: 0
-            templateEntries["AndroidManifest.xml"] = if (clockLayerDrawableId != 0) {
+            val clockAdaptiveDrawableId = assignedDrawableIds[clockAdaptiveResName] ?: 0
+            templateEntries["AndroidManifest.xml"] = if (clockAdaptiveDrawableId != 0) {
                 injectLauncher3ClockMetadata(
                     axml = withVersion,
-                    clockDrawableId = clockLayerDrawableId,
+                    clockDrawableId = clockAdaptiveDrawableId,
                     integerIds = assignedIntIds
                 )
             } else {
@@ -342,7 +353,7 @@ object ApkBuilder {
         }
 
         val effectiveClockTargets = if (clockBgResName.isNotEmpty()) validClockTargets else emptyList()
-        val itemClockDrawable = if (clockDynamicLayerResName.isNotEmpty()) clockDynamicLayerResName else clockBgResName
+        val itemClockDrawable = if (clockAdaptiveResName.isNotEmpty()) clockAdaptiveResName else clockBgResName
 
         val appFilterText = generateAppFilterXml(
             mappings = activeMappings,
@@ -424,21 +435,88 @@ object ApkBuilder {
     }
 
     /**
-     * Genera un <rotate> binario de Android para que Launcher3 / One4Home rote la manecilla con setLevel(0..10000):
-     * <rotate xmlns:android="http://schemas.android.com/apk/res/android"
-     *     android:drawable="@drawable/..."
-     *     android:fromDegrees="0"
-     *     android:toDegrees="360"
-     *     android:pivotX="50%"
-     *     android:pivotY="50%" />
+     * Genera res/drawable/ic_clock_dynamic.xml (<adaptive-icon>) requerido por ClockDrawableWrapper en Launcher3 / One4Home
+     */
+    private fun buildBinaryAdaptiveIconXml(
+        backgroundDrawableId: Int,
+        foregroundDrawableId: Int
+    ): ByteArray {
+        val fullStringList = listOf(
+            "drawable",
+            "android",
+            "http://schemas.android.com/apk/res/android",
+            "adaptive-icon",
+            "background",
+            "foreground"
+        )
+        val fullResMap = intArrayOf(
+            0x01010199,
+            0,
+            0,
+            0,
+            0,
+            0
+        )
+
+        val spBytes = buildStringPoolChunk(fullStringList)
+        val resMapBytes = buildResourceMapChunk(fullResMap)
+
+        val body = ByteArrayOutputStream()
+        var line = 2
+
+        val nsStartBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        nsStartBuf.putShort(0x0100)
+        nsStartBuf.putShort(16)
+        nsStartBuf.putInt(24)
+        nsStartBuf.putInt(line)
+        nsStartBuf.putInt(-1)
+        nsStartBuf.putInt(1) // "android"
+        nsStartBuf.putInt(2) // uri
+        body.write(nsStartBuf.array())
+
+        // <adaptive-icon>
+        writeStartTagFull(body, line++, -1, 3, emptyList())
+
+        // <background android:drawable="@drawable/ic_clock_bg" />
+        writeStartTagFull(
+            body,
+            line,
+            -1,
+            4,
+            listOf(AxmlAttr(nsIdx = 2, nameIdx = 0, rawValIdx = -1, type = 0x01, data = backgroundDrawableId))
+        )
+        writeEndTagFull(body, line++, -1, 4)
+
+        // <foreground android:drawable="@drawable/ic_clock_hands_layer" />
+        writeStartTagFull(
+            body,
+            line,
+            -1,
+            5,
+            listOf(AxmlAttr(nsIdx = 2, nameIdx = 0, rawValIdx = -1, type = 0x01, data = foregroundDrawableId))
+        )
+        writeEndTagFull(body, line++, -1, 5)
+
+        // </adaptive-icon>
+        writeEndTagFull(body, line++, -1, 3)
+
+        val nsEndBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        nsEndBuf.putShort(0x0101)
+        nsEndBuf.putShort(16)
+        nsEndBuf.putInt(24)
+        nsEndBuf.putInt(line)
+        nsEndBuf.putInt(-1)
+        nsEndBuf.putInt(1)
+        nsEndBuf.putInt(2)
+        body.write(nsEndBuf.array())
+
+        return wrapXmlDocument(spBytes, resMapBytes, body.toByteArray())
+    }
+
+    /**
+     * Genera un <rotate> binario de Android para que Launcher3 / One4Home rote la manecilla con setLevel(0..10000)
      */
     private fun buildBinaryRotateDrawableXml(targetDrawableId: Int): ByteArray {
-        // Resource IDs ordenados ascendentemente (obligatorio en AXML):
-        // android:drawable    = 0x01010199
-        // android:fromDegrees = 0x010101b3
-        // android:toDegrees   = 0x010101b4
-        // android:pivotX      = 0x010101b5
-        // android:pivotY      = 0x010101b6
         val fullStringList = listOf(
             "drawable",
             "fromDegrees",
@@ -476,7 +554,7 @@ object ApkBuilder {
         nsStartBuf.putInt(6) // uri
         body.write(nsStartBuf.array())
 
-        // 50% en formato TYPE_FRACTION (0x06): mantisa 0.5 en punto fijo 8.23 + unidad FRACTION_PARENT (1) -> 0x40000001
+        // 50% en formato TYPE_FRACTION (0x06): 0x40000001
         val fiftyPercentFraction = 0x40000001
 
         val attrs = listOf(
@@ -504,7 +582,7 @@ object ApkBuilder {
     }
 
     /**
-     * Genera res/drawable/ic_clock_dynamic.xml (<layer-list>) binario para Launcher3 / One4Home / Lawnchair
+     * Genera res/drawable/ic_clock_hands_layer.xml (<layer-list>) binario para el foreground del reloj
      */
     private fun buildBinaryLayerListXml(layers: List<Pair<Int, Int?>>): ByteArray {
         val fullStringList = listOf("id", "drawable", "android", "http://schemas.android.com/apk/res/android", "layer-list", "item")
