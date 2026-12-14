@@ -55,6 +55,14 @@ data class DynamicCalendarConfig(
     val targets: List<ComponentTarget> = emptyList()
 )
 
+data class DynamicClockConfig(
+    val backgroundUri: Uri? = null,
+    val hourHandUri: Uri? = null,
+    val minuteHandUri: Uri? = null,
+    val secondHandUri: Uri? = null,
+    val targets: List<ComponentTarget> = emptyList()
+)
+
 object ApkBuilder {
 
     fun buildAndSignIconPackApk(
@@ -66,7 +74,8 @@ object ApkBuilder {
         versionName: String = "1.0",
         packLauncherIconUri: Uri?,
         mappings: List<IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
+        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig(),
+        dynamicClock: DynamicClockConfig = DynamicClockConfig()
     ): String {
         val activeMappings = mappings
             .filter { it.imageUri != null && it.targets.isNotEmpty() }
@@ -91,6 +100,11 @@ object ApkBuilder {
             .filter { it.packageName.isNotBlank() && it.activityName.isNotBlank() }
 
         val hasActiveCalendar = validCalendarDays.isNotEmpty() && validCalendarTargets.isNotEmpty()
+
+        val validClockTargets = dynamicClock.targets
+            .filter { it.packageName.isNotBlank() && it.activityName.isNotBlank() }
+
+        val hasActiveClock = dynamicClock.backgroundUri != null && validClockTargets.isNotEmpty()
 
         val displayPackName = packName.trim().ifEmpty { "Icon Pack" }
         val safeName = displayPackName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "IconPack" }
@@ -140,7 +154,7 @@ object ApkBuilder {
             )
         }
 
-        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario 1..31) y el nombre del paquete en resources.arsc
+        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario + reloj) y el nombre del paquete en resources.arsc
         val iconAssetPaths = linkedMapOf<String, String>()
         for (item in activeMappings) {
             iconAssetPaths[item.drawableName] = "res/drawable-nodpi/${item.drawableName}.png"
@@ -154,6 +168,49 @@ object ApkBuilder {
                 templateEntries["res/drawable-nodpi/${resName}.png"] = pngBytes
                 iconAssetPaths[resName] = "res/drawable-nodpi/${resName}.png"
                 activeCalendarDrawables.add(resName)
+            }
+        }
+
+        var clockHasBg = false
+        var clockHasHour = false
+        var clockHasMinute = false
+        var clockHasSecond = false
+        val activeClockDrawables = mutableListOf<String>()
+
+        if (hasActiveClock) {
+            dynamicClock.backgroundUri?.let { uri ->
+                decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
+                    templateEntries["res/drawable-nodpi/ic_clock_bg.png"] = pngBytes
+                    iconAssetPaths["ic_clock_bg"] = "res/drawable-nodpi/ic_clock_bg.png"
+                    activeClockDrawables.add("ic_clock_bg")
+                    clockHasBg = true
+                }
+            }
+            if (clockHasBg) {
+                dynamicClock.hourHandUri?.let { uri ->
+                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
+                        templateEntries["res/drawable-nodpi/ic_clock_hour.png"] = pngBytes
+                        iconAssetPaths["ic_clock_hour"] = "res/drawable-nodpi/ic_clock_hour.png"
+                        activeClockDrawables.add("ic_clock_hour")
+                        clockHasHour = true
+                    }
+                }
+                dynamicClock.minuteHandUri?.let { uri ->
+                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
+                        templateEntries["res/drawable-nodpi/ic_clock_minute.png"] = pngBytes
+                        iconAssetPaths["ic_clock_minute"] = "res/drawable-nodpi/ic_clock_minute.png"
+                        activeClockDrawables.add("ic_clock_minute")
+                        clockHasMinute = true
+                    }
+                }
+                dynamicClock.secondHandUri?.let { uri ->
+                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
+                        templateEntries["res/drawable-nodpi/ic_clock_second.png"] = pngBytes
+                        iconAssetPaths["ic_clock_second"] = "res/drawable-nodpi/ic_clock_second.png"
+                        activeClockDrawables.add("ic_clock_second")
+                        clockHasSecond = true
+                    }
+                }
             }
         }
 
@@ -172,13 +229,37 @@ object ApkBuilder {
             DynamicCalendarConfig()
         }
 
-        val appFilterText = generateAppFilterXml(activeMappings, effectiveCalendar)
-        val drawableText = generateDrawableXml(activeMappings, activeCalendarDrawables)
+        val effectiveClockTargets = if (clockHasBg) validClockTargets else emptyList()
+
+        val appFilterText = generateAppFilterXml(
+            mappings = activeMappings,
+            dynamicCalendar = effectiveCalendar,
+            clockTargets = effectiveClockTargets,
+            clockHasHour = clockHasHour,
+            clockHasMinute = clockHasMinute,
+            clockHasSecond = clockHasSecond
+        )
+        val drawableText = generateDrawableXml(
+            mappings = activeMappings,
+            calendarDrawables = activeCalendarDrawables,
+            clockDrawables = activeClockDrawables
+        )
 
         templateEntries["assets/appfilter.xml"] = appFilterText.toByteArray(Charsets.UTF_8)
         templateEntries["assets/drawable.xml"] = drawableText.toByteArray(Charsets.UTF_8)
-        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(activeMappings, effectiveCalendar)
-        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(activeMappings, activeCalendarDrawables)
+        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(
+            mappings = activeMappings,
+            dynamicCalendar = effectiveCalendar,
+            clockTargets = effectiveClockTargets,
+            clockHasHour = clockHasHour,
+            clockHasMinute = clockHasMinute,
+            clockHasSecond = clockHasSecond
+        )
+        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(
+            mappings = activeMappings,
+            calendarDrawables = activeCalendarDrawables,
+            clockDrawables = activeClockDrawables
+        )
 
         // 6. Escribir cada PNG real en res/drawable-nodpi/<drawableName>.png
         for (item in activeMappings) {
@@ -569,7 +650,11 @@ object ApkBuilder {
 
     private fun generateAppFilterXml(
         mappings: List<IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig
+        dynamicCalendar: DynamicCalendarConfig,
+        clockTargets: List<ComponentTarget>,
+        clockHasHour: Boolean,
+        clockHasMinute: Boolean,
+        clockHasSecond: Boolean
     ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
@@ -581,6 +666,23 @@ object ApkBuilder {
             for (target in dynamicCalendar.targets) {
                 if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
                     sb.append("    <calendar component=\"${target.toComponentInfo()}\" prefix=\"${dynamicCalendar.prefix}\" />\n")
+                }
+            }
+            sb.append("\n")
+        }
+
+        if (clockTargets.isNotEmpty()) {
+            sb.append("    <!-- Reloj Dinámico -->\n")
+            val attrs = mutableListOf("drawable=\"ic_clock_bg\"")
+            if (clockHasHour) attrs.add("hour=\"ic_clock_hour\"")
+            if (clockHasMinute) attrs.add("minute=\"ic_clock_minute\"")
+            if (clockHasSecond) attrs.add("second=\"ic_clock_second\"")
+            attrs.add("defaultHour=\"10\"")
+            attrs.add("defaultMinute=\"10\"")
+            sb.append("    <dynamic-clock ${attrs.joinToString(" ")} />\n")
+            for (target in clockTargets) {
+                if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
+                    sb.append("    <item component=\"${target.toComponentInfo()}\" drawable=\"ic_clock_bg\" />\n")
                 }
             }
             sb.append("\n")
@@ -600,7 +702,8 @@ object ApkBuilder {
 
     private fun generateDrawableXml(
         mappings: List<IconMapping>,
-        calendarDrawables: List<String>
+        calendarDrawables: List<String>,
+        clockDrawables: List<String>
     ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
@@ -610,6 +713,12 @@ object ApkBuilder {
             sb.append("    <category title=\"Calendario Dinámico\" />\n")
             for (calDrawable in calendarDrawables) {
                 sb.append("    <item drawable=\"$calDrawable\" />\n")
+            }
+        }
+        if (clockDrawables.isNotEmpty()) {
+            sb.append("    <category title=\"Reloj Dinámico\" />\n")
+            for (clkDrawable in clockDrawables) {
+                sb.append("    <item drawable=\"$clkDrawable\" />\n")
             }
         }
         sb.append("    <category title=\"Personalizados\" />\n")
@@ -622,7 +731,11 @@ object ApkBuilder {
 
     private fun buildBinaryAppFilterXml(
         mappings: List<IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig
+        dynamicCalendar: DynamicCalendarConfig,
+        clockTargets: List<ComponentTarget>,
+        clockHasHour: Boolean,
+        clockHasMinute: Boolean,
+        clockHasSecond: Boolean
     ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
@@ -635,11 +748,17 @@ object ApkBuilder {
         val idxComponent = idxOf("component")
         val idxDrawable = idxOf("drawable")
         val idxPrefix = idxOf("prefix")
+        val idxHour = idxOf("hour")
+        val idxMinute = idxOf("minute")
+        val idxSecond = idxOf("second")
+        val idxDefaultHour = idxOf("defaultHour")
+        val idxDefaultMinute = idxOf("defaultMinute")
 
         val idxResources = idxOf("resources")
         val idxScale = idxOf("scale")
         val idxFactorVal = idxOf("1.0")
         val idxCalendar = idxOf("calendar")
+        val idxDynamicClock = idxOf("dynamic-clock")
         val idxItem = idxOf("item")
 
         data class CalendarEntry(val compIdx: Int, val prefixIdx: Int)
@@ -649,6 +768,25 @@ object ApkBuilder {
             for (t in dynamicCalendar.targets) {
                 if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
                     calendarEntries.add(CalendarEntry(idxOf(t.toComponentInfo()), prefIdx))
+                }
+            }
+        }
+
+        val clockAttrs = mutableListOf<Pair<Int, Int>>()
+        val clockItemComps = mutableListOf<Int>()
+        var idxClockBg = -1
+        if (clockTargets.isNotEmpty()) {
+            idxClockBg = idxOf("ic_clock_bg")
+            clockAttrs.add(idxDrawable to idxClockBg)
+            if (clockHasHour) clockAttrs.add(idxHour to idxOf("ic_clock_hour"))
+            if (clockHasMinute) clockAttrs.add(idxMinute to idxOf("ic_clock_minute"))
+            if (clockHasSecond) clockAttrs.add(idxSecond to idxOf("ic_clock_second"))
+            val idxTen = idxOf("10")
+            clockAttrs.add(idxDefaultHour to idxTen)
+            clockAttrs.add(idxDefaultMinute to idxTen)
+            for (t in clockTargets) {
+                if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
+                    clockItemComps.add(idxOf(t.toComponentInfo()))
                 }
             }
         }
@@ -665,7 +803,7 @@ object ApkBuilder {
         }
 
         val spBytes = buildStringPoolChunk(stringList)
-        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0, 0, 0))
+        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0))
 
         val xmlBody = ByteArrayOutputStream()
         var line = 2
@@ -676,6 +814,15 @@ object ApkBuilder {
         for (cal in calendarEntries) {
             writeStartTag(xmlBody, line, idxCalendar, listOf(idxComponent to cal.compIdx, idxPrefix to cal.prefixIdx))
             writeEndTag(xmlBody, line++, idxCalendar)
+        }
+
+        if (clockAttrs.isNotEmpty() && idxClockBg >= 0) {
+            writeStartTag(xmlBody, line, idxDynamicClock, clockAttrs)
+            writeEndTag(xmlBody, line++, idxDynamicClock)
+            for (compIdx in clockItemComps) {
+                writeStartTag(xmlBody, line, idxItem, listOf(idxComponent to compIdx, idxDrawable to idxClockBg))
+                writeEndTag(xmlBody, line++, idxItem)
+            }
         }
 
         for (item in items) {
@@ -689,7 +836,8 @@ object ApkBuilder {
 
     private fun buildBinaryDrawableXml(
         mappings: List<IconMapping>,
-        calendarDrawables: List<String>
+        calendarDrawables: List<String>,
+        clockDrawables: List<String>
     ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
@@ -704,10 +852,12 @@ object ApkBuilder {
         val idxResources = idxOf("resources")
         val idxCategory = idxOf("category")
         val idxCalTitleVal = idxOf("Calendario Dinámico")
+        val idxClockTitleVal = idxOf("Reloj Dinámico")
         val idxTitleVal = idxOf("Personalizados")
         val idxItem = idxOf("item")
 
         val calIndices = calendarDrawables.map { idxOf(it) }
+        val clockIndices = clockDrawables.map { idxOf(it) }
         val drawIndices = mappings.map { idxOf(it.drawableName) }
         val spBytes = buildStringPoolChunk(stringList)
         val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0))
@@ -721,6 +871,15 @@ object ApkBuilder {
             writeEndTag(xmlBody, line++, idxCategory)
             for (cIdx in calIndices) {
                 writeStartTag(xmlBody, line, idxItem, listOf(idxDrawable to cIdx))
+                writeEndTag(xmlBody, line++, idxItem)
+            }
+        }
+
+        if (clockIndices.isNotEmpty()) {
+            writeStartTag(xmlBody, line, idxCategory, listOf(idxTitle to idxClockTitleVal))
+            writeEndTag(xmlBody, line++, idxCategory)
+            for (clkIdx in clockIndices) {
+                writeStartTag(xmlBody, line, idxItem, listOf(idxDrawable to clkIdx))
                 writeEndTag(xmlBody, line++, idxItem)
             }
         }
