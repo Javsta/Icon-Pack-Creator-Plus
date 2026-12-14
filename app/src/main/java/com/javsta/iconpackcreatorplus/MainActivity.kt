@@ -5,14 +5,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -104,6 +107,26 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.AUTO -> isSystemInDarkTheme()
                 AppThemeMode.DARK -> true
                 AppThemeMode.LIGHT -> false
+            }
+
+            SideEffect {
+                val barColor = if (isDark) {
+                    AndroidColor.parseColor("#121316")
+                } else {
+                    AndroidColor.parseColor("#F2F3F5")
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(barColor)
+                    } else {
+                        SystemBarStyle.light(barColor, barColor)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(barColor)
+                    } else {
+                        SystemBarStyle.light(barColor, barColor)
+                    }
+                )
             }
 
             MaterialTheme(
