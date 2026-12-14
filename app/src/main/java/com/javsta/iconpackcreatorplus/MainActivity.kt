@@ -720,7 +720,7 @@ fun IconPackCreatorPlusApp(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = screenBg
                 ),
-                title = { Text("APKIcons") },
+                title = { Text("Icon Pack Plus") },
                 actions = {
                     IconButton(onClick = { showApkBottomSheet = true }) {
                         Icon(
