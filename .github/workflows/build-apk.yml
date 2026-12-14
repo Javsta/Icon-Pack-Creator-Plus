@@ -299,11 +299,13 @@ jobs:
           $BUILD_TOOLS/aapt2 link -o app/src/main/assets/template.apk -I $ANDROID_JAR --manifest template_build/AndroidManifest.xml template_build/res.zip
           zip -0 -j app/src/main/assets/template.apk template_build/classes.dex
 
-      - name: Instalar Gradle y compilar Debug APK
-        run: |
-          gradle wrapper --gradle-version 8.7
-          chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
 
       - name: Subir APK generado
         uses: actions/upload-artifact@v4
