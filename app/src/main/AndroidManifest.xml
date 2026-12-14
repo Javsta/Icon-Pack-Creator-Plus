@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="true"
-        android:label="Icon Pack Creator Plus"
+        android:label="APKIcons"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
