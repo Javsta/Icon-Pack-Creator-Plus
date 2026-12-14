@@ -93,7 +93,7 @@ jobs:
                       android:name="com.javsta.generated.iconpack.MainActivity"
                       android:label="@string/app_name"
                       android:exported="true"
-                      android:theme="@android:style/Theme.DeviceDefault.DayNight">
+                      android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -133,9 +133,14 @@ jobs:
           import android.graphics.Color;
           import android.graphics.Typeface;
           import android.graphics.drawable.GradientDrawable;
+          import android.os.Build;
           import android.os.Bundle;
           import android.util.TypedValue;
           import android.view.Gravity;
+          import android.view.View;
+          import android.view.Window;
+          import android.view.WindowInsetsController;
+          import android.view.WindowManager;
           import android.widget.ImageView;
           import android.widget.LinearLayout;
           import android.widget.TextView;
@@ -147,6 +152,7 @@ jobs:
 
           public class MainActivity extends Activity {
               @Override
+              @SuppressWarnings("deprecation")
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
@@ -158,6 +164,35 @@ jobs:
                   int titleColor = isDark ? Color.parseColor("#F4F5F7") : Color.parseColor("#14151A");
                   int subColor = isDark ? Color.parseColor("#A0A6B2") : Color.parseColor("#5C6270");
                   int accentColor = Color.parseColor("#4F46E5");
+
+                  Window window = getWindow();
+                  window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                  window.setStatusBarColor(bgColor);
+                  window.setNavigationBarColor(bgColor);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      WindowInsetsController controller = window.getInsetsController();
+                      if (controller != null) {
+                          int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                  | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                          controller.setSystemBarsAppearance(isDark ? 0 : mask, mask);
+                      }
+                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      View decor = window.getDecorView();
+                      int flags = decor.getSystemUiVisibility();
+                      if (isDark) {
+                          flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                          }
+                      } else {
+                          flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                          }
+                      }
+                      decor.setSystemUiVisibility(flags);
+                  }
 
                   float density = getResources().getDisplayMetrics().density;
                   int p24 = (int) (24 * density);
