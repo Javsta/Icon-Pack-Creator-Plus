@@ -18,7 +18,8 @@ data class SavedProjectConfig(
     val versionName: String,
     val packLauncherIconUri: Uri?,
     val mappings: Map<String, IconMapping>,
-    val dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
+    val dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig(),
+    val dynamicClock: DynamicClockConfig = DynamicClockConfig()
 )
 
 object ProjectStorage {
@@ -67,20 +68,21 @@ object ProjectStorage {
         val current = loadProject(context)
         val addedEntries = mutableSetOf<String>()
 
+        fun addFileToZip(zos: ZipOutputStream, uri: Uri?, prefix: String): String {
+            val file = File(uri?.path ?: return "")
+            if (!file.exists()) return ""
+            val entryName = "icons/${prefix}_${file.name}"
+            if (addedEntries.add(entryName)) {
+                zos.putNextEntry(ZipEntry(entryName))
+                file.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            return entryName
+        }
+
         context.contentResolver.openOutputStream(destZipUri)?.use { rawOut ->
             ZipOutputStream(rawOut).use { zos ->
-                var launcherEntryName = ""
-                current.packLauncherIconUri?.let { uri ->
-                    val file = File(uri.path ?: "")
-                    if (file.exists()) {
-                        launcherEntryName = "icons/pack_launcher_${file.name}"
-                        if (addedEntries.add(launcherEntryName)) {
-                            zos.putNextEntry(ZipEntry(launcherEntryName))
-                            file.inputStream().use { it.copyTo(zos) }
-                            zos.closeEntry()
-                        }
-                    }
-                }
+                val launcherEntryName = addFileToZip(zos, current.packLauncherIconUri, "pack_launcher")
 
                 val mappingsArray = JSONArray()
                 for (mapping in current.mappings.values) {
@@ -121,14 +123,8 @@ object ProjectStorage {
                 // Exportar Calendario Dinámico
                 val calendarDaysObj = JSONObject()
                 for ((day, uri) in current.dynamicCalendar.dayUris) {
-                    val file = File(uri.path ?: "")
-                    if (file.exists()) {
-                        val calEntryName = "icons/cal_day_${day}_${file.name}"
-                        if (addedEntries.add(calEntryName)) {
-                            zos.putNextEntry(ZipEntry(calEntryName))
-                            file.inputStream().use { it.copyTo(zos) }
-                            zos.closeEntry()
-                        }
+                    val calEntryName = addFileToZip(zos, uri, "cal_day_$day")
+                    if (calEntryName.isNotEmpty()) {
                         calendarDaysObj.put(day.toString(), calEntryName)
                     }
                 }
@@ -149,8 +145,27 @@ object ProjectStorage {
                     put("targets", calendarTargetsArray)
                 }
 
+                // Exportar Reloj Dinámico
+                val clockTargetsArray = JSONArray()
+                for (t in current.dynamicClock.targets) {
+                    clockTargetsArray.put(
+                        JSONObject().apply {
+                            put("packageName", t.packageName)
+                            put("activityName", t.activityName)
+                        }
+                    )
+                }
+
+                val clockJson = JSONObject().apply {
+                    put("zipBgPath", addFileToZip(zos, current.dynamicClock.backgroundUri, "clock_bg"))
+                    put("zipHourPath", addFileToZip(zos, current.dynamicClock.hourHandUri, "clock_hour"))
+                    put("zipMinutePath", addFileToZip(zos, current.dynamicClock.minuteHandUri, "clock_minute"))
+                    put("zipSecondPath", addFileToZip(zos, current.dynamicClock.secondHandUri, "clock_second"))
+                    put("targets", clockTargetsArray)
+                }
+
                 val backupJson = JSONObject().apply {
-                    put("backupVersion", 2)
+                    put("backupVersion", 3)
                     put("packName", current.packName)
                     put("generatedPackageName", current.generatedPackageName)
                     put("generatedActivityName", current.generatedActivityName)
@@ -159,6 +174,7 @@ object ProjectStorage {
                     put("zipLauncherIconPath", launcherEntryName)
                     put("mappings", mappingsArray)
                     put("dynamicCalendar", calendarJson)
+                    put("dynamicClock", clockJson)
                 }
 
                 zos.putNextEntry(ZipEntry(STATE_FILE))
@@ -204,22 +220,25 @@ object ProjectStorage {
             val iconsDir = File(context.filesDir, ICONS_DIR)
             if (!iconsDir.exists()) iconsDir.mkdirs()
 
+            fun extractZipIcon(zipPath: String, targetPrefix: String): Uri? {
+                if (zipPath.isEmpty()) return null
+                val extracted = File(tempDir, zipPath)
+                if (!extracted.exists()) return null
+                val dest = File(iconsDir, "${targetPrefix}_${System.currentTimeMillis()}.png")
+                extracted.copyTo(dest, overwrite = true)
+                return Uri.fromFile(dest)
+            }
+
             val packName = root.optString("packName", "Mi Paquete Plus")
             val genPkg = root.optString("generatedPackageName", "com.javsta.mipaqueteplus")
             val genAct = root.optString("generatedActivityName", ".MainActivity")
             val verCode = root.optInt("versionCode", 1).coerceAtLeast(1)
             val verName = root.optString("versionName", "1.0").ifBlank { "1.0" }
 
-            var restoredPackLauncherUri: Uri? = null
-            val zipLauncherPath = root.optString("zipLauncherIconPath", "")
-            if (zipLauncherPath.isNotEmpty()) {
-                val extractedLauncher = File(tempDir, zipLauncherPath)
-                if (extractedLauncher.exists()) {
-                    val destLauncher = File(iconsDir, "pack_launcher_icon_${System.currentTimeMillis()}.png")
-                    extractedLauncher.copyTo(destLauncher, overwrite = true)
-                    restoredPackLauncherUri = Uri.fromFile(destLauncher)
-                }
-            }
+            val restoredPackLauncherUri = extractZipIcon(
+                root.optString("zipLauncherIconPath", ""),
+                "pack_launcher_icon"
+            )
 
             val restoredMappings = mutableMapOf<String, IconMapping>()
             val mappingsArray = root.optJSONArray("mappings") ?: JSONArray()
@@ -230,15 +249,7 @@ object ProjectStorage {
                 val drawableName = obj.getString("drawableName")
                 val zipIconPath = obj.optString("zipIconPath", "")
 
-                var restoredIconUri: Uri? = null
-                if (zipIconPath.isNotEmpty()) {
-                    val extractedIcon = File(tempDir, zipIconPath)
-                    if (extractedIcon.exists()) {
-                        val destIcon = File(iconsDir, "${drawableName}_${System.currentTimeMillis()}_$i.png")
-                        extractedIcon.copyTo(destIcon, overwrite = true)
-                        restoredIconUri = Uri.fromFile(destIcon)
-                    }
-                }
+                val restoredIconUri = extractZipIcon(zipIconPath, "${drawableName}_$i")
 
                 val targetsList = mutableListOf<ComponentTarget>()
                 val targetsArray = obj.optJSONArray("targets") ?: JSONArray()
@@ -275,13 +286,8 @@ object ProjectStorage {
                         val key = keys.next()
                         val dayNum = key.toIntOrNull() ?: continue
                         val zipPath = daysJson.optString(key, "")
-                        if (dayNum in 1..31 && zipPath.isNotEmpty()) {
-                            val extracted = File(tempDir, zipPath)
-                            if (extracted.exists()) {
-                                val destDay = File(iconsDir, "ic_calendar_day_${dayNum}_${System.currentTimeMillis()}.png")
-                                extracted.copyTo(destDay, overwrite = true)
-                                daysMap[dayNum] = Uri.fromFile(destDay)
-                            }
+                        if (dayNum in 1..31) {
+                            extractZipIcon(zipPath, "ic_calendar_day_$dayNum")?.let { daysMap[dayNum] = it }
                         }
                     }
                 }
@@ -305,6 +311,31 @@ object ProjectStorage {
                 DynamicCalendarConfig()
             }
 
+            // Restaurar Reloj Dinámico
+            val clockObj = root.optJSONObject("dynamicClock")
+            val restoredClock = if (clockObj != null) {
+                val clockTargets = mutableListOf<ComponentTarget>()
+                val clockTargetsArr = clockObj.optJSONArray("targets") ?: JSONArray()
+                for (j in 0 until clockTargetsArr.length()) {
+                    val tObj = clockTargetsArr.getJSONObject(j)
+                    clockTargets.add(
+                        ComponentTarget(
+                            packageName = tObj.getString("packageName"),
+                            activityName = tObj.getString("activityName")
+                        )
+                    )
+                }
+                DynamicClockConfig(
+                    backgroundUri = extractZipIcon(clockObj.optString("zipBgPath", ""), "ic_clock_bg"),
+                    hourHandUri = extractZipIcon(clockObj.optString("zipHourPath", ""), "ic_clock_hour"),
+                    minuteHandUri = extractZipIcon(clockObj.optString("zipMinutePath", ""), "ic_clock_minute"),
+                    secondHandUri = extractZipIcon(clockObj.optString("zipSecondPath", ""), "ic_clock_second"),
+                    targets = clockTargets
+                )
+            } else {
+                DynamicClockConfig()
+            }
+
             saveProject(
                 context = context,
                 packName = packName,
@@ -314,7 +345,8 @@ object ProjectStorage {
                 versionName = verName,
                 packLauncherIconUri = restoredPackLauncherUri,
                 mappings = restoredMappings,
-                dynamicCalendar = restoredCalendar
+                dynamicCalendar = restoredCalendar,
+                dynamicClock = restoredClock
             )
 
             return loadProject(context)
@@ -332,7 +364,8 @@ object ProjectStorage {
         versionName: String,
         packLauncherIconUri: Uri?,
         mappings: Map<String, IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
+        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig(),
+        dynamicClock: DynamicClockConfig = DynamicClockConfig()
     ) {
         val root = JSONObject().apply {
             put("packName", packName)
@@ -388,6 +421,26 @@ object ProjectStorage {
                     put("targets", calTargetsArray)
                 }
             )
+
+            val clockTargetsArray = JSONArray()
+            for (t in dynamicClock.targets) {
+                clockTargetsArray.put(
+                    JSONObject().apply {
+                        put("packageName", t.packageName)
+                        put("activityName", t.activityName)
+                    }
+                )
+            }
+            put(
+                "dynamicClock",
+                JSONObject().apply {
+                    put("backgroundUri", dynamicClock.backgroundUri?.toString() ?: "")
+                    put("hourHandUri", dynamicClock.hourHandUri?.toString() ?: "")
+                    put("minuteHandUri", dynamicClock.minuteHandUri?.toString() ?: "")
+                    put("secondHandUri", dynamicClock.secondHandUri?.toString() ?: "")
+                    put("targets", clockTargetsArray)
+                }
+            )
         }
 
         File(context.filesDir, STATE_FILE).writeText(root.toString(), Charsets.UTF_8)
@@ -403,9 +456,14 @@ object ProjectStorage {
                 versionCode = 1,
                 versionName = "1.0",
                 packLauncherIconUri = null,
-                mappings = emptyMap(),
-                dynamicCalendar = DynamicCalendarConfig()
+                mappings = emptyMap()
             )
+        }
+
+        fun parseExistingFileUri(uriStr: String): Uri? {
+            if (uriStr.isEmpty()) return null
+            val uri = Uri.parse(uriStr)
+            return if (uri.scheme == "file" && File(uri.path ?: "").exists()) uri else null
         }
 
         return try {
@@ -415,13 +473,7 @@ object ProjectStorage {
             val genAct = root.optString("generatedActivityName", ".MainActivity")
             val verCode = root.optInt("versionCode", 1).coerceAtLeast(1)
             val verName = root.optString("versionName", "1.0").ifBlank { "1.0" }
-            val packIconStr = root.optString("packLauncherIconUri", "")
-            val parsedPackIconUri = if (packIconStr.isNotEmpty()) {
-                val uri = Uri.parse(packIconStr)
-                if (uri.scheme == "file" && File(uri.path ?: "").exists()) uri else null
-            } else {
-                null
-            }
+            val parsedPackIconUri = parseExistingFileUri(root.optString("packLauncherIconUri", ""))
 
             val loadedMappings = mutableMapOf<String, IconMapping>()
             val mappingsArray = root.optJSONArray("mappings") ?: JSONArray()
@@ -431,14 +483,7 @@ object ProjectStorage {
                 val appId = obj.getString("appId")
                 val appName = obj.getString("appName")
                 val drawableName = obj.getString("drawableName")
-                val uriStr = obj.optString("imageUri", "")
-
-                val parsedUri = if (uriStr.isNotEmpty()) {
-                    val uri = Uri.parse(uriStr)
-                    if (uri.scheme == "file" && File(uri.path ?: "").exists()) uri else null
-                } else {
-                    null
-                }
+                val parsedUri = parseExistingFileUri(obj.optString("imageUri", ""))
 
                 val targetsList = mutableListOf<ComponentTarget>()
                 val targetsArray = obj.optJSONArray("targets") ?: JSONArray()
@@ -473,12 +518,8 @@ object ProjectStorage {
                     while (keys.hasNext()) {
                         val key = keys.next()
                         val dayNum = key.toIntOrNull() ?: continue
-                        val uriStr = daysJson.optString(key, "")
-                        if (dayNum in 1..31 && uriStr.isNotEmpty()) {
-                            val uri = Uri.parse(uriStr)
-                            if (uri.scheme == "file" && File(uri.path ?: "").exists()) {
-                                daysMap[dayNum] = uri
-                            }
+                        if (dayNum in 1..31) {
+                            parseExistingFileUri(daysJson.optString(key, ""))?.let { daysMap[dayNum] = it }
                         }
                     }
                 }
@@ -502,6 +543,30 @@ object ProjectStorage {
                 DynamicCalendarConfig()
             }
 
+            val clockObj = root.optJSONObject("dynamicClock")
+            val loadedClock = if (clockObj != null) {
+                val clockTargets = mutableListOf<ComponentTarget>()
+                val clockTargetsArr = clockObj.optJSONArray("targets") ?: JSONArray()
+                for (j in 0 until clockTargetsArr.length()) {
+                    val tObj = clockTargetsArr.getJSONObject(j)
+                    clockTargets.add(
+                        ComponentTarget(
+                            packageName = tObj.getString("packageName"),
+                            activityName = tObj.getString("activityName")
+                        )
+                    )
+                }
+                DynamicClockConfig(
+                    backgroundUri = parseExistingFileUri(clockObj.optString("backgroundUri", "")),
+                    hourHandUri = parseExistingFileUri(clockObj.optString("hourHandUri", "")),
+                    minuteHandUri = parseExistingFileUri(clockObj.optString("minuteHandUri", "")),
+                    secondHandUri = parseExistingFileUri(clockObj.optString("secondHandUri", "")),
+                    targets = clockTargets
+                )
+            } else {
+                DynamicClockConfig()
+            }
+
             SavedProjectConfig(
                 packName = packName,
                 generatedPackageName = genPkg,
@@ -510,7 +575,8 @@ object ProjectStorage {
                 versionName = verName,
                 packLauncherIconUri = parsedPackIconUri,
                 mappings = loadedMappings,
-                dynamicCalendar = loadedCalendar
+                dynamicCalendar = loadedCalendar,
+                dynamicClock = loadedClock
             )
         } catch (e: Exception) {
             SavedProjectConfig(
@@ -520,8 +586,7 @@ object ProjectStorage {
                 versionCode = 1,
                 versionName = "1.0",
                 packLauncherIconUri = null,
-                mappings = emptyMap(),
-                dynamicCalendar = DynamicCalendarConfig()
+                mappings = emptyMap()
             )
         }
     }
