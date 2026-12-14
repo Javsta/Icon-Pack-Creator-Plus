@@ -1573,4 +1573,1102 @@ fun DynamicCalendarEditorScreen(
 fun DynamicClockEditorScreen(
     installedApps: List<InstalledAppInfo>,
     initialClock: DynamicClockConfig,
-    onSaveClock: (DynamicClockConfig)
+    onSaveClock: (DynamicClockConfig) -> Unit,
+    onClose: () -> Unit
+) {
+    BackHandler { onClose() }
+
+    val context = LocalContext.current
+    var backgroundUri by remember { mutableStateOf(initialClock.backgroundUri) }
+    var hourUri by remember { mutableStateOf(initialClock.hourUri) }
+    var minuteUri by remember { mutableStateOf(initialClock.minuteUri) }
+    var secondUri by remember { mutableStateOf(initialClock.secondUri) }
+
+    val defaultClockTargets = remember(installedApps) {
+        val detected = installedApps
+            .filter {
+                it.defaultPackageName.contains("deskclock", ignoreCase = true) ||
+                it.defaultPackageName.contains("clock", ignoreCase = true) ||
+                it.name.contains("reloj", ignoreCase = true) ||
+                it.name.contains("clock", ignoreCase = true)
+            }
+            .map { ComponentTarget(it.defaultPackageName, it.defaultActivityName) }
+
+        if (detected.isNotEmpty()) {
+            detected
+        } else {
+            listOf(
+                ComponentTarget(
+                    packageName = "com.google.android.deskclock",
+                    activityName = "com.android.deskclock.DeskClock"
+                )
+            )
+        }
+    }
+
+    val targets = remember {
+        mutableStateListOf<ComponentTarget>().apply {
+            if (initialClock.targets.isNotEmpty()) {
+                addAll(initialClock.targets)
+            } else {
+                addAll(defaultClockTargets)
+            }
+        }
+    }
+
+    var activeLayer by remember { mutableStateOf<String?>(null) }
+    var editingTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var draftPackageName by remember { mutableStateOf("") }
+    var draftActivityName by remember { mutableStateOf("") }
+    var showInstalledAppPicker by remember { mutableStateOf(false) }
+    var appPickerSearch by remember { mutableStateOf("") }
+    val targetSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun persistClock(
+        bg: Uri? = backgroundUri,
+        hr: Uri? = hourUri,
+        min: Uri? = minuteUri,
+        sec: Uri? = secondUri
+    ) {
+        val validTargets = targets.filter {
+            it.packageName.isNotBlank() && it.activityName.isNotBlank()
+        }
+        onSaveClock(
+            DynamicClockConfig(
+                backgroundUri = bg,
+                hourUri = hr,
+                minuteUri = min,
+                secondUri = sec,
+                targets = validTargets
+            )
+        )
+    }
+
+    val layerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val layer = activeLayer
+        if (uri != null && layer != null) {
+            val saved = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_clock_$layer")
+            when (layer) {
+                "bg" -> {
+                    backgroundUri = saved
+                    persistClock(bg = saved)
+                }
+                "hour" -> {
+                    hourUri = saved
+                    persistClock(hr = saved)
+                }
+                "minute" -> {
+                    minuteUri = saved
+                    persistClock(min = saved)
+                }
+                "second" -> {
+                    secondUri = saved
+                    persistClock(sec = saved)
+                }
+            }
+        }
+        activeLayer = null
+    }
+
+    if (showInstalledAppPicker) {
+        val filteredApps = installedApps.filter {
+            it.name.contains(appPickerSearch, ignoreCase = true) ||
+            it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
+            it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
+        }
+
+        AlertDialog(
+            onDismissRequest = { showInstalledAppPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.84f),
+            title = {
+                Text(
+                    text = "Seleccionar aplicación instalada",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    OutlinedTextField(
+                        value = appPickerSearch,
+                        onValueChange = { appPickerSearch = it },
+                        placeholder = { Text("Buscar app o paquete...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(filteredApps, key = { it.id }) { app ->
+                            val appIconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.id) {
+                                value = withContext(Dispatchers.IO) {
+                                    try {
+                                        val drawable = context.packageManager.getApplicationIcon(app.defaultPackageName)
+                                        drawableToImageBitmap(drawable, 96)
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        draftPackageName = app.defaultPackageName
+                                        draftActivityName = app.defaultActivityName
+                                        showInstalledAppPicker = false
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                val bmp = appIconBitmap
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = app.name,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${app.defaultPackageName} / ${app.defaultActivityName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showInstalledAppPicker = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    val activeSheetIndex = editingTargetIndex
+    if (activeSheetIndex != null) {
+        ModalBottomSheet(
+            onDismissRequest = { editingTargetIndex = null },
+            sheetState = targetSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = if (activeSheetIndex == -1) "Agregar componente de reloj" else "Editar componente",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                FilledTonalButton(
+                    onClick = {
+                        appPickerSearch = ""
+                        showInstalledAppPicker = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Seleccionar de apps instaladas")
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = draftPackageName,
+                    onValueChange = { draftPackageName = it },
+                    label = { Text("Package Name") },
+                    placeholder = { Text("com.google.android.deskclock") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = draftActivityName,
+                    onValueChange = { draftActivityName = it },
+                    label = { Text("Activity Name") },
+                    placeholder = { Text("com.android.deskclock.DeskClock") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = {
+                        val cleanPkg = draftPackageName.trim()
+                        val cleanAct = draftActivityName.trim()
+                        if (cleanPkg.isNotEmpty() && cleanAct.isNotEmpty()) {
+                            if (activeSheetIndex == -1) {
+                                targets.add(ComponentTarget(cleanPkg, cleanAct))
+                            } else if (activeSheetIndex in targets.indices) {
+                                targets[activeSheetIndex] = ComponentTarget(cleanPkg, cleanAct)
+                            }
+                            persistClock()
+                            editingTargetIndex = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (activeSheetIndex == -1) "Agregar" else "Guardar cambios")
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        "Reloj dinámico",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    }
+                },
+                actions = {
+                    if (backgroundUri != null || hourUri != null || minuteUri != null || secondUri != null) {
+                        IconButton(
+                            onClick = {
+                                backgroundUri = null
+                                hourUri = null
+                                minuteUri = null
+                                secondUri = null
+                                persistClock(bg = null, hr = null, min = null, sec = null)
+                                Toast.makeText(context, "Capas del reloj limpiadas", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Limpiar reloj",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(110.dp)
+                    ) {
+                        if (backgroundUri != null) {
+                            AsyncImage(
+                                model = backgroundUri,
+                                contentDescription = "Esfera",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                modifier = Modifier.size(48.dp)
+                            )
+                        }
+                        if (hourUri != null) {
+                            AsyncImage(
+                                model = hourUri,
+                                contentDescription = "Hora",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(305f)
+                            )
+                        }
+                        if (minuteUri != null) {
+                            AsyncImage(
+                                model = minuteUri,
+                                contentDescription = "Minuto",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(60f)
+                            )
+                        }
+                        if (secondUri != null) {
+                            AsyncImage(
+                                model = secondUri,
+                                contentDescription = "Segundo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(180f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Vista previa (10:10). Dibuja las manecillas apuntando a las 12:00.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            val layers = listOf(
+                Triple("bg", "Fondo / Esfera del reloj (Obligatorio)", backgroundUri),
+                Triple("hour", "Manecilla de hora", hourUri),
+                Triple("minute", "Manecilla de minuto", minuteUri),
+                Triple("second", "Manecilla de segundo (Opcional)", secondUri)
+            )
+
+            layers.forEach { (key, title, uri) ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (uri != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            activeLayer = key
+                            layerPicker.launch(arrayOf("image/png", "image/*"))
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (uri != null) {
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (uri != null) "PNG cargado · Toca para cambiar" else "Toca para elegir PNG",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (uri != null) {
+                            IconButton(
+                                onClick = {
+                                    when (key) {
+                                        "bg" -> {
+                                            backgroundUri = null
+                                            persistClock(bg = null)
+                                        }
+                                        "hour" -> {
+                                            hourUri = null
+                                            persistClock(hr = null)
+                                        }
+                                        "minute" -> {
+                                            minuteUri = null
+                                            persistClock(min = null)
+                                        }
+                                        "second" -> {
+                                            secondUri = null
+                                            persistClock(sec = null)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Quitar capa",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Apps de reloj asociadas",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = {
+                        draftPackageName = "com.google.android.deskclock"
+                        draftActivityName = ""
+                        editingTargetIndex = -1
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Agregar")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            targets.forEachIndexed { index, target ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Package Name / Activity Name",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${target.packageName} / ${target.activityName}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                draftPackageName = target.packageName
+                                draftActivityName = target.activityName
+                                editingTargetIndex = index
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Editar componente",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                targets.removeAt(index)
+                                persistClock()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Eliminar componente",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (index < targets.lastIndex) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppIconEditorScreen(
+    appInfo: InstalledAppInfo,
+    installedApps: List<InstalledAppInfo>,
+    initialMapping: IconMapping,
+    onAutoSave: (IconMapping) -> Unit,
+    onDeleteCustomIcon: (() -> Unit)? = null,
+    onClose: () -> Unit
+) {
+    BackHandler { onClose() }
+
+    val context = LocalContext.current
+    var customName by remember { mutableStateOf(initialMapping.appName) }
+    var selectedUri by remember { mutableStateOf(initialMapping.imageUri) }
+    val targets = remember {
+        mutableStateListOf<ComponentTarget>().apply {
+            addAll(initialMapping.targets)
+        }
+    }
+
+    var editingTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var draftPackageName by remember { mutableStateOf("") }
+    var draftActivityName by remember { mutableStateOf("") }
+    var showInstalledAppPicker by remember { mutableStateOf(false) }
+    var appPickerSearch by remember { mutableStateOf("") }
+    val targetSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun triggerAutoSave(
+        uriToSave: Uri? = selectedUri,
+        nameToSave: String = customName
+    ) {
+        val validTargets = targets.filter {
+            it.packageName.isNotBlank() && it.activityName.isNotBlank()
+        }.let { list ->
+            if (list.isEmpty() && !appInfo.isCustom &&
+                appInfo.defaultPackageName.isNotBlank() && appInfo.defaultActivityName.isNotBlank()
+            ) {
+                listOf(
+                    ComponentTarget(
+                        packageName = appInfo.defaultPackageName,
+                        activityName = appInfo.defaultActivityName
+                    )
+                )
+            } else {
+                list
+            }
+        }
+        onAutoSave(
+            initialMapping.copy(
+                appName = if (appInfo.isCustom) nameToSave else initialMapping.appName,
+                imageUri = uriToSave,
+                targets = validTargets
+            )
+        )
+    }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            selectedUri = uri
+            triggerAutoSave(uriToSave = uri)
+        }
+    }
+
+    val fileExplorerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            selectedUri = uri
+            triggerAutoSave(uriToSave = uri)
+        }
+    }
+
+    if (showInstalledAppPicker) {
+        val filteredApps = installedApps.filter {
+            it.name.contains(appPickerSearch, ignoreCase = true) ||
+            it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
+            it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
+        }
+
+        AlertDialog(
+            onDismissRequest = { showInstalledAppPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.84f),
+            title = {
+                Text(
+                    text = "Seleccionar aplicación instalada",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    OutlinedTextField(
+                        value = appPickerSearch,
+                        onValueChange = { appPickerSearch = it },
+                        placeholder = { Text("Buscar app o paquete...") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null)
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(filteredApps, key = { it.id }) { app ->
+                            val appIconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.id) {
+                                value = withContext(Dispatchers.IO) {
+                                    try {
+                                        val drawable = context.packageManager.getApplicationIcon(app.defaultPackageName)
+                                        drawableToImageBitmap(drawable, 96)
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        draftPackageName = app.defaultPackageName
+                                        draftActivityName = app.defaultActivityName
+                                        if (appInfo.isCustom && customName.isBlank()) {
+                                            customName = app.name
+                                            triggerAutoSave(nameToSave = app.name)
+                                        }
+                                        showInstalledAppPicker = false
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                val bmp = appIconBitmap
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = app.name,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${app.defaultPackageName} / ${app.defaultActivityName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showInstalledAppPicker = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    val activeSheetIndex = editingTargetIndex
+    if (activeSheetIndex != null) {
+        ModalBottomSheet(
+            onDismissRequest = { editingTargetIndex = null },
+            sheetState = targetSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = if (activeSheetIndex == -1) "Agregar componente" else "Editar componente",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                FilledTonalButton(
+                    onClick = {
+                        appPickerSearch = ""
+                        showInstalledAppPicker = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Seleccionar de apps instaladas")
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = draftPackageName,
+                    onValueChange = { draftPackageName = it },
+                    label = { Text("Package Name") },
+                    placeholder = { Text(appInfo.defaultPackageName.ifEmpty { "com.ejemplo.app" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = draftActivityName,
+                    onValueChange = { draftActivityName = it },
+                    label = { Text("Activity Name") },
+                    placeholder = { Text(appInfo.defaultActivityName.ifEmpty { "com.ejemplo.app.MainActivity" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = {
+                        val cleanPkg = draftPackageName.trim()
+                        val cleanAct = draftActivityName.trim()
+                        if (cleanPkg.isNotEmpty() && cleanAct.isNotEmpty()) {
+                            if (activeSheetIndex == -1) {
+                                targets.add(ComponentTarget(cleanPkg, cleanAct))
+                            } else if (activeSheetIndex in targets.indices) {
+                                targets[activeSheetIndex] = ComponentTarget(cleanPkg, cleanAct)
+                            }
+                            triggerAutoSave()
+                            editingTargetIndex = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (activeSheetIndex == -1) "Agregar" else "Guardar cambios")
+                }
+            }
+        }
+    }
+
+    val topBarTitle = if (appInfo.isCustom) {
+        customName.trim().ifEmpty { "Icono personalizado" }
+    } else {
+        appInfo.name
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        topBarTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    }
+                },
+                actions = {
+                    if (appInfo.isCustom && onDeleteCustomIcon != null) {
+                        IconButton(onClick = onDeleteCustomIcon) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Eliminar icono personalizado",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { galleryPicker.launch("image/png") },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                )
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp, horizontal = 12.dp)
+                ) {
+                    if (selectedUri != null) {
+                        AsyncImage(
+                            model = selectedUri,
+                            contentDescription = topBarTitle,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(110.dp)
+                        )
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(110.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddPhotoAlternate,
+                                contentDescription = "Elegir imagen",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Toca en la imagen para cambiarla",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = { fileExplorerPicker.launch(arrayOf("image/png", "image/*")) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AddPhotoAlternate,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Seleccionar desde explorador de archivos")
+            }
+
+            if (appInfo.isCustom) {
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = customName,
+                    onValueChange = {
+                        customName = it
+                        triggerAutoSave(nameToSave = it)
+                    },
+                    label = { Text("Nombre del icono") },
+                    placeholder = { Text("Ej. Calculadora, Ajustes, Carpeta...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Componentes asociados",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = {
+                        draftPackageName = appInfo.defaultPackageName
+                        draftActivityName = ""
+                        editingTargetIndex = -1
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Agregar")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            targets.forEachIndexed { index, target ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Package Name / Activity Name",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${target.packageName} / ${target.activityName}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                draftPackageName = target.packageName
+                                draftActivityName = target.activityName
+                                editingTargetIndex = index
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Editar Package y Activity Name",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                targets.removeAt(index)
+                                if (targets.isEmpty() && !appInfo.isCustom) {
+                                    targets.add(
+                                        ComponentTarget(
+                                            packageName = appInfo.defaultPackageName,
+                                            activityName = appInfo.defaultActivityName
+                                        )
+                                    )
+                                }
+                                triggerAutoSave()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Eliminar componente",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (index < targets.lastIndex) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+    }
+}
