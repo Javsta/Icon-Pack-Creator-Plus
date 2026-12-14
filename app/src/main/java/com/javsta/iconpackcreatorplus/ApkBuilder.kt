@@ -161,6 +161,9 @@ object ApkBuilder {
         var clockMinuteResName = ""
         var clockSecondResName = ""
         var clockCenterResName = ""
+        var clockHourRotResName = ""
+        var clockMinuteRotResName = ""
+        var clockSecondRotResName = ""
         var clockDynamicLayerResName = ""
         val activeClockDrawables = mutableListOf<String>()
 
@@ -180,6 +183,9 @@ object ApkBuilder {
                         templateEntries["res/drawable-nodpi/${clockHourResName}.png"] = pngBytes
                         iconAssetPaths[clockHourResName] = "res/drawable-nodpi/${clockHourResName}.png"
                         activeClockDrawables.add(clockHourResName)
+
+                        clockHourRotResName = "ic_clock_hour_rot"
+                        iconAssetPaths[clockHourRotResName] = "res/drawable/${clockHourRotResName}.xml"
                     }
                 }
                 dynamicClock.minuteUri?.let { uri ->
@@ -188,6 +194,9 @@ object ApkBuilder {
                         templateEntries["res/drawable-nodpi/${clockMinuteResName}.png"] = pngBytes
                         iconAssetPaths[clockMinuteResName] = "res/drawable-nodpi/${clockMinuteResName}.png"
                         activeClockDrawables.add(clockMinuteResName)
+
+                        clockMinuteRotResName = "ic_clock_minute_rot"
+                        iconAssetPaths[clockMinuteRotResName] = "res/drawable/${clockMinuteRotResName}.xml"
                     }
                 }
                 dynamicClock.secondUri?.let { uri ->
@@ -196,6 +205,9 @@ object ApkBuilder {
                         templateEntries["res/drawable-nodpi/${clockSecondResName}.png"] = pngBytes
                         iconAssetPaths[clockSecondResName] = "res/drawable-nodpi/${clockSecondResName}.png"
                         activeClockDrawables.add(clockSecondResName)
+
+                        clockSecondRotResName = "ic_clock_second_rot"
+                        iconAssetPaths[clockSecondRotResName] = "res/drawable/${clockSecondRotResName}.xml"
                     }
                 }
                 dynamicClock.centerUri?.let { uri ->
@@ -258,23 +270,35 @@ object ApkBuilder {
             )
         }
 
-        // 4. Construir res/drawable/ic_clock_dynamic.xml (<layer-list> binario para One4Home / Launcher3)
+        // 4. Construir los <rotate> binarios para cada manecilla + <layer-list> binario para One4Home / Launcher3
         if (clockDynamicLayerResName.isNotEmpty()) {
-            val layers = mutableListOf<Pair<Int, Int?>>() // (drawableResId, optionalAndroidItemId)
+            val layers = mutableListOf<Pair<Int, Int?>>()
             val bgId = assignedDrawableIds[clockBgResName] ?: 0
             if (bgId != 0) layers.add(bgId to null)
 
             if (clockHourResName.isNotEmpty()) {
-                val hrId = assignedDrawableIds[clockHourResName] ?: 0
-                if (hrId != 0) layers.add(hrId to assignedIdResourceIds["hour"])
+                val hrPngId = assignedDrawableIds[clockHourResName] ?: 0
+                val hrRotId = assignedDrawableIds[clockHourRotResName] ?: 0
+                if (hrPngId != 0 && hrRotId != 0) {
+                    templateEntries["res/drawable/${clockHourRotResName}.xml"] = buildBinaryRotateDrawableXml(hrPngId)
+                    layers.add(hrRotId to assignedIdResourceIds["hour"])
+                }
             }
             if (clockMinuteResName.isNotEmpty()) {
-                val minId = assignedDrawableIds[clockMinuteResName] ?: 0
-                if (minId != 0) layers.add(minId to assignedIdResourceIds["minute"])
+                val minPngId = assignedDrawableIds[clockMinuteResName] ?: 0
+                val minRotId = assignedDrawableIds[clockMinuteRotResName] ?: 0
+                if (minPngId != 0 && minRotId != 0) {
+                    templateEntries["res/drawable/${clockMinuteRotResName}.xml"] = buildBinaryRotateDrawableXml(minPngId)
+                    layers.add(minRotId to assignedIdResourceIds["minute"])
+                }
             }
             if (clockSecondResName.isNotEmpty()) {
-                val secId = assignedDrawableIds[clockSecondResName] ?: 0
-                if (secId != 0) layers.add(secId to assignedIdResourceIds["second"])
+                val secPngId = assignedDrawableIds[clockSecondResName] ?: 0
+                val secRotId = assignedDrawableIds[clockSecondRotResName] ?: 0
+                if (secPngId != 0 && secRotId != 0) {
+                    templateEntries["res/drawable/${clockSecondRotResName}.xml"] = buildBinaryRotateDrawableXml(secPngId)
+                    layers.add(secRotId to assignedIdResourceIds["second"])
+                }
             }
             if (clockCenterResName.isNotEmpty()) {
                 val ctrId = assignedDrawableIds[clockCenterResName] ?: 0
@@ -397,6 +421,86 @@ object ApkBuilder {
         unsignedApk.delete()
         signedCacheApk.delete()
         return outputFileName
+    }
+
+    /**
+     * Genera un <rotate> binario de Android para que Launcher3 / One4Home rote la manecilla con setLevel(0..10000):
+     * <rotate xmlns:android="http://schemas.android.com/apk/res/android"
+     *     android:drawable="@drawable/..."
+     *     android:fromDegrees="0"
+     *     android:toDegrees="360"
+     *     android:pivotX="50%"
+     *     android:pivotY="50%" />
+     */
+    private fun buildBinaryRotateDrawableXml(targetDrawableId: Int): ByteArray {
+        // Resource IDs ordenados ascendentemente (obligatorio en AXML):
+        // android:drawable    = 0x01010199
+        // android:fromDegrees = 0x010101b3
+        // android:toDegrees   = 0x010101b4
+        // android:pivotX      = 0x010101b5
+        // android:pivotY      = 0x010101b6
+        val fullStringList = listOf(
+            "drawable",
+            "fromDegrees",
+            "toDegrees",
+            "pivotX",
+            "pivotY",
+            "android",
+            "http://schemas.android.com/apk/res/android",
+            "rotate"
+        )
+        val fullResMap = intArrayOf(
+            0x01010199,
+            0x010101b3,
+            0x010101b4,
+            0x010101b5,
+            0x010101b6,
+            0,
+            0,
+            0
+        )
+
+        val spBytes = buildStringPoolChunk(fullStringList)
+        val resMapBytes = buildResourceMapChunk(fullResMap)
+
+        val body = ByteArrayOutputStream()
+        var line = 2
+
+        val nsStartBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        nsStartBuf.putShort(0x0100)
+        nsStartBuf.putShort(16)
+        nsStartBuf.putInt(24)
+        nsStartBuf.putInt(line)
+        nsStartBuf.putInt(-1)
+        nsStartBuf.putInt(5) // "android"
+        nsStartBuf.putInt(6) // uri
+        body.write(nsStartBuf.array())
+
+        // 50% en formato TYPE_FRACTION (0x06): mantisa 0.5 en punto fijo 8.23 + unidad FRACTION_PARENT (1) -> 0x40000001
+        val fiftyPercentFraction = 0x40000001
+
+        val attrs = listOf(
+            AxmlAttr(nsIdx = 6, nameIdx = 0, rawValIdx = -1, type = 0x01, data = targetDrawableId),
+            AxmlAttr(nsIdx = 6, nameIdx = 1, rawValIdx = -1, type = 0x04, data = java.lang.Float.floatToRawIntBits(0f)),
+            AxmlAttr(nsIdx = 6, nameIdx = 2, rawValIdx = -1, type = 0x04, data = java.lang.Float.floatToRawIntBits(360f)),
+            AxmlAttr(nsIdx = 6, nameIdx = 3, rawValIdx = -1, type = 0x06, data = fiftyPercentFraction),
+            AxmlAttr(nsIdx = 6, nameIdx = 4, rawValIdx = -1, type = 0x06, data = fiftyPercentFraction)
+        )
+
+        writeStartTagFull(body, line, -1, 7, attrs)
+        writeEndTagFull(body, line++, -1, 7)
+
+        val nsEndBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        nsEndBuf.putShort(0x0101)
+        nsEndBuf.putShort(16)
+        nsEndBuf.putInt(24)
+        nsEndBuf.putInt(line)
+        nsEndBuf.putInt(-1)
+        nsEndBuf.putInt(5)
+        nsEndBuf.putInt(6)
+        body.write(nsEndBuf.array())
+
+        return wrapXmlDocument(spBytes, resMapBytes, body.toByteArray())
     }
 
     /**
