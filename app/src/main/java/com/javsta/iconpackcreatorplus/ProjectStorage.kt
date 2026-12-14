@@ -150,7 +150,7 @@ object ProjectStorage {
                     put("targets", calendarTargetsArray)
                 }
 
-                // Exportar Reloj Dinámico
+                // Exportar Reloj Dinámico (5 capas)
                 fun packClockLayer(uri: Uri?, tag: String): String {
                     val file = File(uri?.path ?: return "")
                     if (!file.exists()) return ""
@@ -178,11 +178,12 @@ object ProjectStorage {
                     put("zipHourPath", packClockLayer(current.dynamicClock.hourUri, "hour"))
                     put("zipMinutePath", packClockLayer(current.dynamicClock.minuteUri, "minute"))
                     put("zipSecondPath", packClockLayer(current.dynamicClock.secondUri, "second"))
+                    put("zipCenterPath", packClockLayer(current.dynamicClock.centerUri, "center"))
                     put("targets", clockTargetsArray)
                 }
 
                 val backupJson = JSONObject().apply {
-                    put("backupVersion", 3)
+                    put("backupVersion", 4)
                     put("packName", current.packName)
                     put("generatedPackageName", current.generatedPackageName)
                     put("generatedActivityName", current.generatedActivityName)
@@ -338,7 +339,7 @@ object ProjectStorage {
                 DynamicCalendarConfig()
             }
 
-            // Restaurar Reloj Dinámico
+            // Restaurar Reloj Dinámico (5 capas)
             val clockObj = root.optJSONObject("dynamicClock")
             val restoredClock = if (clockObj != null) {
                 fun unpackClockLayer(jsonKey: String, prefixName: String): Uri? {
@@ -368,6 +369,7 @@ object ProjectStorage {
                     hourUri = unpackClockLayer("zipHourPath", "ic_clock_hour"),
                     minuteUri = unpackClockLayer("zipMinutePath", "ic_clock_minute"),
                     secondUri = unpackClockLayer("zipSecondPath", "ic_clock_second"),
+                    centerUri = unpackClockLayer("zipCenterPath", "ic_clock_center"),
                     targets = clockTargets
                 )
             } else {
@@ -476,6 +478,7 @@ object ProjectStorage {
                     put("hourUri", dynamicClock.hourUri?.toString() ?: "")
                     put("minuteUri", dynamicClock.minuteUri?.toString() ?: "")
                     put("secondUri", dynamicClock.secondUri?.toString() ?: "")
+                    put("centerUri", dynamicClock.centerUri?.toString() ?: "")
                     put("targets", clockTargetsArray)
                 }
             )
@@ -620,6 +623,7 @@ object ProjectStorage {
                     hourUri = parseFileUri("hourUri"),
                     minuteUri = parseFileUri("minuteUri"),
                     secondUri = parseFileUri("secondUri"),
+                    centerUri = parseFileUri("centerUri"),
                     targets = clockTargets
                 )
             } else {
