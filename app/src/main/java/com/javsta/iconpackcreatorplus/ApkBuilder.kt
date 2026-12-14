@@ -236,9 +236,10 @@ object ApkBuilder {
             if (clockSecondResName.isNotEmpty()) {
                 ints["second_layer_index"] = nextLayerIdx++
             }
-            ints["default_hour"] = 10
-            ints["default_minute"] = 10
-            ints["default_second"] = 30
+            // Tus manecillas apuntan a las 12:00 (0°), por lo que la hora base es 0:00:00
+            ints["default_hour"] = 0
+            ints["default_minute"] = 0
+            ints["default_second"] = 0
             ints
         } else {
             emptyMap()
@@ -299,7 +300,11 @@ object ApkBuilder {
             )
             val clockLayerDrawableId = assignedDrawableIds[clockDynamicLayerResName] ?: 0
             templateEntries["AndroidManifest.xml"] = if (clockLayerDrawableId != 0) {
-                injectLauncher3ClockMetadata(withVersion, clockLayerDrawableId)
+                injectLauncher3ClockMetadata(
+                    axml = withVersion,
+                    clockDrawableId = clockLayerDrawableId,
+                    integerIds = assignedIntIds
+                )
             } else {
                 withVersion
             }
@@ -398,50 +403,13 @@ object ApkBuilder {
      * Genera res/drawable/ic_clock_dynamic.xml (<layer-list>) binario para Launcher3 / One4Home / Lawnchair
      */
     private fun buildBinaryLayerListXml(layers: List<Pair<Int, Int?>>): ByteArray {
-        val stringList = mutableListOf<String>()
-        val stringMap = mutableMapOf<String, Int>()
-        fun idxOf(s: String): Int = stringMap.getOrPut(s) {
-            stringList.add(s)
-            stringList.size - 1
-        }
-
-        // Atributos ordenados por Resource ID ascendente (requisito estricto del parser AXML de Android)
-        // android:id = 0x010100d0
-        // android:drawable = 0x01010199
-        val idxAndroidNs = idxOf("http://schemas.android.com/apk/res/android")
-        val idxId = idxOf("id")
-        val idxDrawable = idxOf("drawable")
-        val idxLayerList = idxOf("layer-list")
-        val idxItem = idxOf("item")
-
-        val resMap = intArrayOf(
-            0,          // androidNs
-            0x010100d0, // id
-            0x01010199, // drawable
-            0,          // layer-list
-            0           // item
-        )
-
-        val spBytes = buildStringPoolChunk(stringList)
-        val resMapBytes = buildResourceMapChunk(resMap)
-
-        val body = ByteArrayOutputStream()
-        var line = 2
-
-        // Namespace start
-        val nsStart = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        nsStart.putShort(0x0100)
-        nsStart.putShort(16)
-        nsStart.putInt(24)
-        nsStart.putInt(line)
-        nsStart.putInt(-1)
-        nsStart.putInt(idxOf("android"))
-        nsStart.putInt(idxAndroidNs)
-        // Reconstruir StringPool y ResMap incluyendo prefix "android"
         val fullStringList = listOf("id", "drawable", "android", "http://schemas.android.com/apk/res/android", "layer-list", "item")
         val fullResMap = intArrayOf(0x010100d0, 0x01010199, 0, 0, 0, 0)
         val finalSpBytes = buildStringPoolChunk(fullStringList)
         val finalResMapBytes = buildResourceMapChunk(fullResMap)
+
+        val body = ByteArrayOutputStream()
+        var line = 2
 
         val nsStartBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
         nsStartBuf.putShort(0x0100)
@@ -484,10 +452,13 @@ object ApkBuilder {
     }
 
     /**
-     * Inyecta <meta-data android:name="com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND" android:resource="@drawable/ic_clock_dynamic" />
-     * dentro de <application> en AndroidManifest.xml binario
+     * Inyecta los <meta-data> de reloj dinámico de Launcher3 / One4Home / Lawnchair dentro de <application>
      */
-    private fun injectLauncher3ClockMetadata(axml: ByteArray, clockDrawableId: Int): ByteArray {
+    private fun injectLauncher3ClockMetadata(
+        axml: ByteArray,
+        clockDrawableId: Int,
+        integerIds: Map<String, Int>
+    ): ByteArray {
         val buf = ByteBuffer.wrap(axml).order(ByteOrder.LITTLE_ENDIAN)
         if (buf.getShort(0).toInt() != 0x0003) return axml
         val headerSize = buf.getShort(2).toInt()
@@ -518,8 +489,6 @@ object ApkBuilder {
             cursor += cSize
         }
 
-        // En AXML los atributos con Resource ID deben estar al inicio del StringPool en orden creciente.
-        // Insertamos "name" (0x01010003) y "resource" (0x01010025) si no existen, o reutilizamos sus índices.
         val strings = origStrings.toMutableList()
         val resIds = origResIds.toMutableList()
 
@@ -532,9 +501,29 @@ object ApkBuilder {
 
         val androidNsIdx = ensureStr("http://schemas.android.com/apk/res/android")
         val metaDataTagIdx = ensureStr("meta-data")
-        val metaKeyClockIdx = ensureStr("com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND")
 
-        // Buscar índices existentes de "name" y "resource" en la tabla de Resource IDs
+        val metaEntries = mutableListOf<Pair<Int, Int>>()
+        metaEntries.add(ensureStr("com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND") to clockDrawableId)
+
+        integerIds["hour_layer_index"]?.let { resId ->
+            metaEntries.add(ensureStr("com.android.launcher3.HOUR_LAYER_INDEX") to resId)
+        }
+        integerIds["minute_layer_index"]?.let { resId ->
+            metaEntries.add(ensureStr("com.android.launcher3.MINUTE_LAYER_INDEX") to resId)
+        }
+        integerIds["second_layer_index"]?.let { resId ->
+            metaEntries.add(ensureStr("com.android.launcher3.SECOND_LAYER_INDEX") to resId)
+        }
+        integerIds["default_hour"]?.let { resId ->
+            metaEntries.add(ensureStr("com.android.launcher3.DEFAULT_HOUR") to resId)
+        }
+        integerIds["default_minute"]?.let { resId ->
+            metaEntries.add(ensureStr("com.android.launcher3.DEFAULT_MINUTE") to resId)
+        }
+        integerIds["default_second"]?.let { resId ->
+            metaEntries.add(ensureStr("com.android.launcher3.DEFAULT_SECOND") to resId)
+        }
+
         var nameAttrIdx = resIds.indexOf(0x01010003)
         var resourceAttrIdx = resIds.indexOf(0x01010025)
 
@@ -549,7 +538,6 @@ object ApkBuilder {
             resIds[resourceAttrIdx] = 0x01010025
         }
 
-        // Reconstruir restOfFile inyectando <meta-data> justo antes de </application>
         val newBody = ByteArrayOutputStream()
         cursor = 0
         var injected = false
@@ -564,25 +552,27 @@ object ApkBuilder {
                 val tagNameIdx = restBuf.getInt(cursor + 20)
                 if (tagNameIdx in strings.indices && strings[tagNameIdx] == "application") {
                     val line = restBuf.getInt(cursor + 8)
-                    val attrs = listOf(
-                        AxmlAttr(
-                            nsIdx = androidNsIdx,
-                            nameIdx = nameAttrIdx,
-                            rawValIdx = metaKeyClockIdx,
-                            type = 0x03,
-                            data = metaKeyClockIdx
-                        ),
-                        AxmlAttr(
-                            nsIdx = androidNsIdx,
-                            nameIdx = resourceAttrIdx,
-                            rawValIdx = -1,
-                            type = 0x01,
-                            data = clockDrawableId
-                        )
-                    ).sortedBy { resIds.getOrElse(it.nameIdx) { Int.MAX_VALUE } }
+                    for ((keyIdx, resId) in metaEntries) {
+                        val attrs = listOf(
+                            AxmlAttr(
+                                nsIdx = androidNsIdx,
+                                nameIdx = nameAttrIdx,
+                                rawValIdx = keyIdx,
+                                type = 0x03,
+                                data = keyIdx
+                            ),
+                            AxmlAttr(
+                                nsIdx = androidNsIdx,
+                                nameIdx = resourceAttrIdx,
+                                rawValIdx = -1,
+                                type = 0x01,
+                                data = resId
+                            )
+                        ).sortedBy { resIds.getOrElse(it.nameIdx) { Int.MAX_VALUE } }
 
-                    writeStartTagFull(newBody, line, -1, metaDataTagIdx, attrs)
-                    writeEndTagFull(newBody, line, -1, metaDataTagIdx)
+                        writeStartTagFull(newBody, line, -1, metaDataTagIdx, attrs)
+                        writeEndTagFull(newBody, line, -1, metaDataTagIdx)
+                    }
                     injected = true
                 }
                 newBody.write(restOfFile, cursor, cSize)
@@ -1023,7 +1013,7 @@ object ApkBuilder {
                             entryBuf.putInt(idNameKeyIndices.getValue(idName))
                             entryBuf.putShort(8)
                             entryBuf.put(0)
-                            entryBuf.put(0x12) // TYPE_INT_BOOLEAN (false)
+                            entryBuf.put(0x12)
                             entryBuf.putInt(0)
                             newEntriesData.write(entryBuf.array())
                         }
@@ -1065,7 +1055,7 @@ object ApkBuilder {
                             entryBuf.putInt(intNameKeyIndices.getValue(intName))
                             entryBuf.putShort(8)
                             entryBuf.put(0)
-                            entryBuf.put(0x10) // TYPE_INT_DEC
+                            entryBuf.put(0x10)
                             entryBuf.putInt(intVal)
                             newEntriesData.write(entryBuf.array())
                         }
@@ -1088,7 +1078,6 @@ object ApkBuilder {
             cursor += cSize
         }
 
-        // Si el tipo "id" no existía en template.apk, añadir RES_TABLE_TYPE_SPEC_TYPE + RES_TABLE_TYPE_TYPE
         if (needsNewIdType && newIds.isNotEmpty()) {
             writeNewSimpleTypeChunks(
                 out = newPkgBody,
@@ -1102,7 +1091,6 @@ object ApkBuilder {
             )
         }
 
-        // Si el tipo "integer" no existía en template.apk, añadir RES_TABLE_TYPE_SPEC_TYPE + RES_TABLE_TYPE_TYPE
         if (needsNewIntegerType && newIntegers.isNotEmpty()) {
             val intList = newIntegers.entries.toList()
             writeNewSimpleTypeChunks(
@@ -1146,10 +1134,9 @@ object ApkBuilder {
         out: ByteArrayOutputStream,
         packageId: Int,
         typeId: Int,
-        entries: List<Triple<Int, Int, Int>> // (keyIdx, dataType, dataVal)
+        entries: List<Triple<Int, Int, Int>>
     ) {
         val count = entries.size
-        // 1. RES_TABLE_TYPE_SPEC_TYPE (0x0202)
         val specHeaderSize = 16
         val specSize = specHeaderSize + count * 4
         val sb = ByteBuffer.allocate(specSize).order(ByteOrder.LITTLE_ENDIAN)
@@ -1163,7 +1150,6 @@ object ApkBuilder {
         repeat(count) { sb.putInt(0) }
         out.write(sb.array())
 
-        // 2. RES_TABLE_TYPE_TYPE (0x0201) con ResTable_config de 48 bytes
         val typeHeaderSize = 20 + 48
         val entriesStart = typeHeaderSize + count * 4
         val entriesDataSize = count * 16
@@ -1177,7 +1163,6 @@ object ApkBuilder {
         tb.putShort(0)
         tb.putInt(count)
         tb.putInt(entriesStart)
-        // ResTable_config (size = 48, todo en 0 = configuración por defecto)
         tb.putInt(48)
         tb.position(typeHeaderSize)
 
@@ -1304,7 +1289,7 @@ object ApkBuilder {
             if (clockMinuteRes.isNotEmpty()) sb.append(" minute=\"$clockMinuteRes\"")
             if (clockSecondRes.isNotEmpty()) sb.append(" second=\"$clockSecondRes\"")
             if (clockCenterRes.isNotEmpty()) sb.append(" center=\"$clockCenterRes\"")
-            sb.append(" defaultHour=\"10\" defaultMinute=\"10\" defaultSecond=\"30\" />\n\n")
+            sb.append(" defaultHour=\"0\" defaultMinute=\"0\" defaultSecond=\"0\" />\n\n")
         }
 
         for (item in mappings) {
@@ -1384,8 +1369,7 @@ object ApkBuilder {
         val idxCalendar = idxOf("calendar")
         val idxDynamicClock = idxOf("dynamic-clock")
         val idxItem = idxOf("item")
-        val idxTen = idxOf("10")
-        val idxThirty = idxOf("30")
+        val idxZero = idxOf("0")
 
         data class CalendarEntry(val compIdx: Int, val prefixIdx: Int)
         val calendarEntries = mutableListOf<CalendarEntry>()
@@ -1456,9 +1440,9 @@ object ApkBuilder {
             if (clockMinuteStrIdx >= 0) globalAttrs.add(idxMinute to clockMinuteStrIdx)
             if (clockSecondStrIdx >= 0) globalAttrs.add(idxSecond to clockSecondStrIdx)
             if (clockCenterStrIdx >= 0) globalAttrs.add(idxCenter to clockCenterStrIdx)
-            globalAttrs.add(idxDefaultHour to idxTen)
-            globalAttrs.add(idxDefaultMinute to idxTen)
-            globalAttrs.add(idxDefaultSecond to idxThirty)
+            globalAttrs.add(idxDefaultHour to idxZero)
+            globalAttrs.add(idxDefaultMinute to idxZero)
+            globalAttrs.add(idxDefaultSecond to idxZero)
 
             writeStartTag(xmlBody, line, idxDynamicClock, globalAttrs)
             writeEndTag(xmlBody, line++, idxDynamicClock)
@@ -1472,9 +1456,9 @@ object ApkBuilder {
                 if (clockMinuteStrIdx >= 0) compAttrs.add(idxMinute to clockMinuteStrIdx)
                 if (clockSecondStrIdx >= 0) compAttrs.add(idxSecond to clockSecondStrIdx)
                 if (clockCenterStrIdx >= 0) compAttrs.add(idxCenter to clockCenterStrIdx)
-                compAttrs.add(idxDefaultHour to idxTen)
-                compAttrs.add(idxDefaultMinute to idxTen)
-                compAttrs.add(idxDefaultSecond to idxThirty)
+                compAttrs.add(idxDefaultHour to idxZero)
+                compAttrs.add(idxDefaultMinute to idxZero)
+                compAttrs.add(idxDefaultSecond to idxZero)
 
                 writeStartTag(xmlBody, line, idxDynamicClock, compAttrs)
                 writeEndTag(xmlBody, line++, idxDynamicClock)
