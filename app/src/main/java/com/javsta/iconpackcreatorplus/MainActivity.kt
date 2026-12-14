@@ -577,4 +577,508 @@ fun IconPackCreatorPlusApp(
                         )
                     } else {
                         Surface(
-                            modifier = Modifier.size(52
+                            modifier = Modifier.size(52.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.AddPhotoAlternate,
+                                    contentDescription = "Elegir icono APK",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Icono de la APK",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = if (packLauncherIconUri != null) "Toca para cambiar el PNG" else "Toca para agregar un PNG",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = generatedPackageName,
+                    onValueChange = {
+                        generatedPackageName = it
+                        persistAll()
+                    },
+                    label = { Text("Package Name") },
+                    placeholder = { Text("com.javsta.mipaquete") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = generatedActivityName,
+                    onValueChange = {
+                        generatedActivityName = it
+                        persistAll()
+                    },
+                    label = { Text("Activity Name") },
+                    placeholder = { Text(".MainActivity") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = generatedVersionCode,
+                        onValueChange = { input ->
+                            val digitsOnly = input.filter { it.isDigit() }
+                            generatedVersionCode = digitsOnly
+                            persistAll()
+                        },
+                        label = { Text("Version Code") },
+                        placeholder = { Text("1") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = generatedVersionName,
+                        onValueChange = {
+                            generatedVersionName = it
+                            persistAll()
+                        },
+                        label = { Text("Version Name") },
+                        placeholder = { Text("1.0") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = {
+                        persistAll()
+                        showApkBottomSheet = false
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Listo")
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Copia de seguridad del proyecto",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        enabled = !isBackingUpOrRestoring,
+                        onClick = {
+                            val safeZipName = packName.trim()
+                                .ifEmpty { "IconPackBackup" }
+                                .replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".zip"
+                            backupExportLauncher.launch(safeZipName)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderZip,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Crear ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        enabled = !isBackingUpOrRestoring,
+                        onClick = {
+                            backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Restore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restaurar ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    enabled = !isBackingUpOrRestoring,
+                    onClick = { showDeleteProjectConfirm = true },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Borrar proyecto")
+                }
+            }
+        }
+    }
+
+    val screenBg = if (isDarkTheme) Color(0xFF121316) else Color(0xFFF2F3F5)
+    val cardSurfaceBg = if (isDarkTheme) Color(0xFF1E2025) else Color.White
+    val inputCornerShape = RoundedCornerShape(14.dp)
+
+    val customEntries = mappings.values
+        .filter { it.appId.startsWith("custom_") }
+        .map { mapping ->
+            val firstTarget = mapping.targets.firstOrNull()
+            val displayLabel = mapping.appName.trim().ifEmpty {
+                firstTarget?.packageName?.takeIf { it.isNotBlank() } ?: "Icono personalizado"
+            }
+            InstalledAppInfo(
+                id = mapping.appId,
+                name = displayLabel,
+                defaultPackageName = firstTarget?.packageName.orEmpty(),
+                defaultActivityName = firstTarget?.activityName.orEmpty(),
+                isCustom = true
+            )
+        }
+
+    val allDisplayItems = customEntries + installedApps
+
+    Scaffold(
+        containerColor = screenBg,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = screenBg
+                ),
+                title = { Text("Icon Pack Plus") },
+                actions = {
+                    IconButton(onClick = { editingCalendar = true }) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Configurar calendario dinámico"
+                        )
+                    }
+                    IconButton(onClick = { editingClock = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = "Configurar reloj dinámico"
+                        )
+                    }
+                    IconButton(onClick = { showApkBottomSheet = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Configurar Package y Activity Name del APK"
+                        )
+                    }
+                    Button(
+                        enabled = !isBuilding,
+                        onClick = {
+                            if (readyCount == 0) {
+                                Toast.makeText(context, "Elige al menos un icono PNG", Toast.LENGTH_SHORT).show()
+                            } else {
+                                isBuilding = true
+                                scope.launch {
+                                    try {
+                                        val savedFileName = withContext(Dispatchers.IO) {
+                                            ApkBuilder.buildAndSignIconPackApk(
+                                                context = context,
+                                                packName = packName,
+                                                targetPackageName = generatedPackageName,
+                                                targetActivityName = generatedActivityName,
+                                                versionCode = generatedVersionCode.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                                versionName = generatedVersionName.ifBlank { "1.0" },
+                                                packLauncherIconUri = packLauncherIconUri,
+                                                mappings = mappings.values.toList(),
+                                                dynamicCalendar = dynamicCalendar,
+                                                dynamicClock = dynamicClock
+                                            )
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            "APK generado con éxito y guardado en Descargas",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        generatedApkSuccessName = savedFileName
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            "Error: ${e.message}",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } finally {
+                                        isBuilding = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Text(if (isBuilding) "Creando..." else "Crear APK")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = {
+                    val customId = "custom_${System.currentTimeMillis()}"
+                    editingApp = InstalledAppInfo(
+                        id = customId,
+                        name = "",
+                        defaultPackageName = "",
+                        defaultActivityName = "",
+                        isCustom = true
+                    )
+                },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Agregar icono personalizado"
+                )
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(screenBg)
+                .padding(padding)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(inputCornerShape)
+                        .background(cardSurfaceBg)
+                        .clickable { packIconPicker.launch(arrayOf("image/png", "image/*")) }
+                ) {
+                    if (packLauncherIconUri != null) {
+                        AsyncImage(
+                            model = packLauncherIconUri,
+                            contentDescription = "Icono del paquete APK",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.AddPhotoAlternate,
+                            contentDescription = "Agregar icono para APK",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                TextField(
+                    value = packName,
+                    onValueChange = {
+                        packName = it
+                        persistAll()
+                    },
+                    placeholder = { Text("Nombre del paquete de iconos") },
+                    singleLine = true,
+                    shape = inputCornerShape,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = cardSurfaceBg,
+                        unfocusedContainerColor = cardSurfaceBg,
+                        disabledContainerColor = cardSurfaceBg,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            TextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Buscar aplicación...") },
+                singleLine = true,
+                shape = inputCornerShape,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = cardSurfaceBg,
+                    unfocusedContainerColor = cardSurfaceBg,
+                    disabledContainerColor = cardSurfaceBg,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val filtered = allDisplayItems.filter {
+                it.name.contains(searchQuery, ignoreCase = true) ||
+                it.defaultPackageName.contains(searchQuery, ignoreCase = true)
+            }
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 80.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(filtered, key = { it.id }) { app ->
+                    val mapping = mappings[app.id]
+                    val iconUri = mapping?.imageUri
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { editingApp = app }
+                            .padding(4.dp)
+                    ) {
+                        if (iconUri != null) {
+                            AsyncImage(
+                                model = iconUri,
+                                contentDescription = app.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(58.dp)
+                            )
+                        } else {
+                            Surface(
+                                modifier = Modifier.size(58.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = cardSurfaceBg,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(cardSurfaceBg)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = app.name,
+                            color = if (isDarkTheme) Color(0xFFF4F5F7) else Color(0xFF14151A),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DynamicCalendarEditorScreen(
+    installedApps: List<InstalledAppInfo>,
+    initialCalendar: DynamicCalendarConfig,
+    onSaveCalendar: (DynamicCalendarConfig) -> Unit,
+    onClose: () -> Unit
+) {
+    BackHandler { onClose() }
+
+    val context = LocalContext.current
+    val dayUris = remember {
+        mutableStateMapOf<Int, Uri>().apply {
+            putAll(initialCalendar.dayUris)
+        }
+    }
+
+    val defaultCalendarTargets = remember(installedApps) {
+        val detected = installedApps
+            .filter {
+                it.defaultPackageName.contains("calendar", ignoreCase = true) ||
+                it.name.contains("calendario", ignoreCase = true) ||
+                it.name.contains("calendar", ignoreCase = true)
+            }
+            .map { ComponentTarget(it.defaultPackageName, it.defaultActivityName) }
+
+        if (detected.isNotEmpty()) {
+            detected
+        } else {
+            listOf(
+                ComponentTarget(
+                    packageName = "com.google.android.calendar",
+                    activityName = "com.android.calendar.AllInOneActivity"
+                )
+            )
+        }
+    }
+
+    val targets = remember {
+        mutableStateListOf<ComponentTarget>().apply {
+            if (initialCalendar.targets.isNotEmpty()) {
+                addAll(initialCalendar.targets)
+            } else {
+                addAll(defaultCalendarTargets)
+            }
+        }
+    }
+
+    var activeDayForPicker by remember { mutableStateOf<Int?>(null) }
+    var editingTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var draftPackageName by remember { mutableStateOf("") }
+    var draftActivityName by remember { mutableStateOf("") }
+    var showInstalledAppPicker by remember { mutableStateOf(false) }
+    var appPickerSearch by remember { mutableStateOf("") }
+    val targetSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun persistCalendar() {
+        val validTargets = targets.filter {
+            it.packageName.isNotBlank() && it.activityName.isNotBlank()
+        }
