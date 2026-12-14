@@ -17,7 +17,8 @@ data class SavedProjectConfig(
     val versionCode: Int,
     val versionName: String,
     val packLauncherIconUri: Uri?,
-    val mappings: Map<String, IconMapping>
+    val mappings: Map<String, IconMapping>,
+    val dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
 )
 
 object ProjectStorage {
@@ -117,8 +118,39 @@ object ProjectStorage {
                     )
                 }
 
+                // Exportar Calendario Dinámico
+                val calendarDaysObj = JSONObject()
+                for ((day, uri) in current.dynamicCalendar.dayUris) {
+                    val file = File(uri.path ?: "")
+                    if (file.exists()) {
+                        val calEntryName = "icons/cal_day_${day}_${file.name}"
+                        if (addedEntries.add(calEntryName)) {
+                            zos.putNextEntry(ZipEntry(calEntryName))
+                            file.inputStream().use { it.copyTo(zos) }
+                            zos.closeEntry()
+                        }
+                        calendarDaysObj.put(day.toString(), calEntryName)
+                    }
+                }
+
+                val calendarTargetsArray = JSONArray()
+                for (t in current.dynamicCalendar.targets) {
+                    calendarTargetsArray.put(
+                        JSONObject().apply {
+                            put("packageName", t.packageName)
+                            put("activityName", t.activityName)
+                        }
+                    )
+                }
+
+                val calendarJson = JSONObject().apply {
+                    put("prefix", current.dynamicCalendar.prefix)
+                    put("days", calendarDaysObj)
+                    put("targets", calendarTargetsArray)
+                }
+
                 val backupJson = JSONObject().apply {
-                    put("backupVersion", 1)
+                    put("backupVersion", 2)
                     put("packName", current.packName)
                     put("generatedPackageName", current.generatedPackageName)
                     put("generatedActivityName", current.generatedActivityName)
@@ -126,6 +158,7 @@ object ProjectStorage {
                     put("versionName", current.versionName)
                     put("zipLauncherIconPath", launcherEntryName)
                     put("mappings", mappingsArray)
+                    put("dynamicCalendar", calendarJson)
                 }
 
                 zos.putNextEntry(ZipEntry(STATE_FILE))
@@ -230,6 +263,48 @@ object ProjectStorage {
                 }
             }
 
+            // Restaurar Calendario Dinámico
+            val calObj = root.optJSONObject("dynamicCalendar")
+            val restoredCalendar = if (calObj != null) {
+                val prefix = calObj.optString("prefix", "ic_calendar_").ifBlank { "ic_calendar_" }
+                val daysMap = mutableMapOf<Int, Uri>()
+                val daysJson = calObj.optJSONObject("days")
+                if (daysJson != null) {
+                    val keys = daysJson.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val dayNum = key.toIntOrNull() ?: continue
+                        val zipPath = daysJson.optString(key, "")
+                        if (dayNum in 1..31 && zipPath.isNotEmpty()) {
+                            val extracted = File(tempDir, zipPath)
+                            if (extracted.exists()) {
+                                val destDay = File(iconsDir, "ic_calendar_day_${dayNum}_${System.currentTimeMillis()}.png")
+                                extracted.copyTo(destDay, overwrite = true)
+                                daysMap[dayNum] = Uri.fromFile(destDay)
+                            }
+                        }
+                    }
+                }
+                val calTargets = mutableListOf<ComponentTarget>()
+                val calTargetsArr = calObj.optJSONArray("targets") ?: JSONArray()
+                for (j in 0 until calTargetsArr.length()) {
+                    val tObj = calTargetsArr.getJSONObject(j)
+                    calTargets.add(
+                        ComponentTarget(
+                            packageName = tObj.getString("packageName"),
+                            activityName = tObj.getString("activityName")
+                        )
+                    )
+                }
+                DynamicCalendarConfig(
+                    prefix = prefix,
+                    dayUris = daysMap,
+                    targets = calTargets
+                )
+            } else {
+                DynamicCalendarConfig()
+            }
+
             saveProject(
                 context = context,
                 packName = packName,
@@ -238,7 +313,8 @@ object ProjectStorage {
                 versionCode = verCode,
                 versionName = verName,
                 packLauncherIconUri = restoredPackLauncherUri,
-                mappings = restoredMappings
+                mappings = restoredMappings,
+                dynamicCalendar = restoredCalendar
             )
 
             return loadProject(context)
@@ -255,7 +331,8 @@ object ProjectStorage {
         versionCode: Int,
         versionName: String,
         packLauncherIconUri: Uri?,
-        mappings: Map<String, IconMapping>
+        mappings: Map<String, IconMapping>,
+        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
     ) {
         val root = JSONObject().apply {
             put("packName", packName)
@@ -287,6 +364,30 @@ object ProjectStorage {
                 mappingsArray.put(obj)
             }
             put("mappings", mappingsArray)
+
+            val daysObj = JSONObject()
+            for ((day, uri) in dynamicCalendar.dayUris) {
+                if (day in 1..31) {
+                    daysObj.put(day.toString(), uri.toString())
+                }
+            }
+            val calTargetsArray = JSONArray()
+            for (t in dynamicCalendar.targets) {
+                calTargetsArray.put(
+                    JSONObject().apply {
+                        put("packageName", t.packageName)
+                        put("activityName", t.activityName)
+                    }
+                )
+            }
+            put(
+                "dynamicCalendar",
+                JSONObject().apply {
+                    put("prefix", dynamicCalendar.prefix)
+                    put("days", daysObj)
+                    put("targets", calTargetsArray)
+                }
+            )
         }
 
         File(context.filesDir, STATE_FILE).writeText(root.toString(), Charsets.UTF_8)
@@ -302,7 +403,8 @@ object ProjectStorage {
                 versionCode = 1,
                 versionName = "1.0",
                 packLauncherIconUri = null,
-                mappings = emptyMap()
+                mappings = emptyMap(),
+                dynamicCalendar = DynamicCalendarConfig()
             )
         }
 
@@ -361,6 +463,45 @@ object ProjectStorage {
                 }
             }
 
+            val calObj = root.optJSONObject("dynamicCalendar")
+            val loadedCalendar = if (calObj != null) {
+                val prefix = calObj.optString("prefix", "ic_calendar_").ifBlank { "ic_calendar_" }
+                val daysMap = mutableMapOf<Int, Uri>()
+                val daysJson = calObj.optJSONObject("days")
+                if (daysJson != null) {
+                    val keys = daysJson.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val dayNum = key.toIntOrNull() ?: continue
+                        val uriStr = daysJson.optString(key, "")
+                        if (dayNum in 1..31 && uriStr.isNotEmpty()) {
+                            val uri = Uri.parse(uriStr)
+                            if (uri.scheme == "file" && File(uri.path ?: "").exists()) {
+                                daysMap[dayNum] = uri
+                            }
+                        }
+                    }
+                }
+                val calTargets = mutableListOf<ComponentTarget>()
+                val calTargetsArr = calObj.optJSONArray("targets") ?: JSONArray()
+                for (j in 0 until calTargetsArr.length()) {
+                    val tObj = calTargetsArr.getJSONObject(j)
+                    calTargets.add(
+                        ComponentTarget(
+                            packageName = tObj.getString("packageName"),
+                            activityName = tObj.getString("activityName")
+                        )
+                    )
+                }
+                DynamicCalendarConfig(
+                    prefix = prefix,
+                    dayUris = daysMap,
+                    targets = calTargets
+                )
+            } else {
+                DynamicCalendarConfig()
+            }
+
             SavedProjectConfig(
                 packName = packName,
                 generatedPackageName = genPkg,
@@ -368,7 +509,8 @@ object ProjectStorage {
                 versionCode = verCode,
                 versionName = verName,
                 packLauncherIconUri = parsedPackIconUri,
-                mappings = loadedMappings
+                mappings = loadedMappings,
+                dynamicCalendar = loadedCalendar
             )
         } catch (e: Exception) {
             SavedProjectConfig(
@@ -378,7 +520,8 @@ object ProjectStorage {
                 versionCode = 1,
                 versionName = "1.0",
                 packLauncherIconUri = null,
-                mappings = emptyMap()
+                mappings = emptyMap(),
+                dynamicCalendar = DynamicCalendarConfig()
             )
         }
     }
