@@ -930,6 +930,7 @@ fun IconPackCreatorPlusApp(
 
                         Text(
                             text = app.name,
+                            color = if (isDarkTheme) Color(0xFFF4F5F7) else Color(0xFF14151A),
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
