@@ -699,17 +699,15 @@ object ApkBuilder {
             sb.append("    <!-- Reloj Dinámico -->\n")
             for (target in clockTargets) {
                 if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
-                    val comp = target.toComponentInfo()
-                    sb.append("    <item component=\"$comp\" drawable=\"$clockBgRes\" />\n")
-                    sb.append("    <dynamic-clock component=\"$comp\" drawable=\"$clockBgRes\"")
-                    if (clockHourRes.isNotEmpty()) sb.append(" hour=\"$clockHourRes\"")
-                    if (clockMinuteRes.isNotEmpty()) sb.append(" minute=\"$clockMinuteRes\"")
-                    if (clockSecondRes.isNotEmpty()) sb.append(" second=\"$clockSecondRes\"")
-                    if (clockCenterRes.isNotEmpty()) sb.append(" center=\"$clockCenterRes\"")
-                    sb.append(" defaultHour=\"10\" defaultMinute=\"10\" />\n")
+                    sb.append("    <item component=\"${target.toComponentInfo()}\" drawable=\"$clockBgRes\" />\n")
                 }
             }
-            sb.append("\n")
+            sb.append("    <dynamic-clock drawable=\"$clockBgRes\"")
+            if (clockHourRes.isNotEmpty()) sb.append(" hour=\"$clockHourRes\"")
+            if (clockMinuteRes.isNotEmpty()) sb.append(" minute=\"$clockMinuteRes\"")
+            if (clockSecondRes.isNotEmpty()) sb.append(" second=\"$clockSecondRes\"")
+            if (clockCenterRes.isNotEmpty()) sb.append(" center=\"$clockCenterRes\"")
+            sb.append(" defaultHour=\"10\" defaultMinute=\"10\" defaultSecond=\"30\" />\n\n")
         }
 
         for (item in mappings) {
@@ -788,6 +786,7 @@ object ApkBuilder {
         val idxCenter = idxOf("center")
         val idxDefaultHour = idxOf("defaultHour")
         val idxDefaultMinute = idxOf("defaultMinute")
+        val idxDefaultSecond = idxOf("defaultSecond")
 
         val idxResources = idxOf("resources")
         val idxScale = idxOf("scale")
@@ -796,6 +795,7 @@ object ApkBuilder {
         val idxDynamicClock = idxOf("dynamic-clock")
         val idxItem = idxOf("item")
         val idxTen = idxOf("10")
+        val idxThirty = idxOf("30")
 
         data class CalendarEntry(val compIdx: Int, val prefixIdx: Int)
         val calendarEntries = mutableListOf<CalendarEntry>()
@@ -823,13 +823,11 @@ object ApkBuilder {
         val clockSecondId = drawableResIds[clockSecondRes] ?: 0
         val clockCenterId = drawableResIds[clockCenterRes] ?: 0
 
-        val clockCompIndices = mutableListOf<Int>()
-        if (clockBgStrIdx >= 0 && clockTargets.isNotEmpty()) {
+        val hasClock = clockBgStrIdx >= 0 && clockTargets.isNotEmpty()
+        if (hasClock) {
             for (t in clockTargets) {
                 if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
-                    val compIdx = idxOf(t.toComponentInfo())
-                    clockCompIndices.add(compIdx)
-                    items.add(ItemEntry(compIdx, clockBgStrIdx))
+                    items.add(ItemEntry(idxOf(t.toComponentInfo()), clockBgStrIdx))
                 }
             }
         }
@@ -844,7 +842,7 @@ object ApkBuilder {
         }
 
         val spBytes = buildStringPoolChunk(stringList)
-        val resMapBytes = buildResourceMapChunk(IntArray(10) { 0 })
+        val resMapBytes = buildResourceMapChunk(IntArray(11) { 0 })
 
         val xmlBody = ByteArrayOutputStream()
         var line = 2
@@ -857,61 +855,54 @@ object ApkBuilder {
             writeEndTag(xmlBody, line++, idxCalendar)
         }
 
-        if (clockBgStrIdx >= 0 && clockCompIndices.isNotEmpty()) {
-            for (compIdx in clockCompIndices) {
-                val attrs = mutableListOf<BinaryAttr>()
-                attrs.add(BinaryAttr(idxComponent, compIdx, 0x03, compIdx))
-
-                if (clockBgId != 0) {
-                    attrs.add(BinaryAttr(idxDrawable, clockBgStrIdx, 0x01, clockBgId))
-                } else {
-                    attrs.add(BinaryAttr(idxDrawable, clockBgStrIdx, 0x03, clockBgStrIdx))
-                }
-
-                if (clockHourStrIdx >= 0) {
-                    if (clockHourId != 0) {
-                        attrs.add(BinaryAttr(idxHour, clockHourStrIdx, 0x01, clockHourId))
-                    } else {
-                        attrs.add(BinaryAttr(idxHour, clockHourStrIdx, 0x03, clockHourStrIdx))
-                    }
-                }
-
-                if (clockMinuteStrIdx >= 0) {
-                    if (clockMinuteId != 0) {
-                        attrs.add(BinaryAttr(idxMinute, clockMinuteStrIdx, 0x01, clockMinuteId))
-                    } else {
-                        attrs.add(BinaryAttr(idxMinute, clockMinuteStrIdx, 0x03, clockMinuteStrIdx))
-                    }
-                }
-
-                if (clockSecondStrIdx >= 0) {
-                    if (clockSecondId != 0) {
-                        attrs.add(BinaryAttr(idxSecond, clockSecondStrIdx, 0x01, clockSecondId))
-                    } else {
-                        attrs.add(BinaryAttr(idxSecond, clockSecondStrIdx, 0x03, clockSecondStrIdx))
-                    }
-                }
-
-                if (clockCenterStrIdx >= 0) {
-                    if (clockCenterId != 0) {
-                        attrs.add(BinaryAttr(idxCenter, clockCenterStrIdx, 0x01, clockCenterId))
-                    } else {
-                        attrs.add(BinaryAttr(idxCenter, clockCenterStrIdx, 0x03, clockCenterStrIdx))
-                    }
-                }
-
-                attrs.add(BinaryAttr(idxDefaultHour, idxTen, 0x10, 10))
-                attrs.add(BinaryAttr(idxDefaultMinute, idxTen, 0x10, 10))
-
-                writeStartTagTyped(xmlBody, line, idxDynamicClock, attrs)
-                writeEndTag(xmlBody, line++, idxDynamicClock)
-            }
-        }
-
         for (item in items) {
             writeStartTag(xmlBody, line, idxItem, listOf(idxComponent to item.compIdx, idxDrawable to item.drawIdx))
             writeEndTag(xmlBody, line++, idxItem)
         }
+
+        if (hasClock) {
+            val attrs = mutableListOf<BinaryAttr>()
+            attrs.add(
+                if (clockBgId != 0) BinaryAttr(idxDrawable, clockBgStrIdx, 0x01, clockBgId)
+                else BinaryAttr(idxDrawable, clockBgStrIdx, 0x03, clockBgStrIdx)
+            )
+
+            if (clockHourStrIdx >= 0) {
+                attrs.add(
+                    if (clockHourId != 0) BinaryAttr(idxHour, clockHourStrIdx, 0x01, clockHourId)
+                    else BinaryAttr(idxHour, clockHourStrIdx, 0x03, clockHourStrIdx)
+                )
+            }
+
+            if (clockMinuteStrIdx >= 0) {
+                attrs.add(
+                    if (clockMinuteId != 0) BinaryAttr(idxMinute, clockMinuteStrIdx, 0x01, clockMinuteId)
+                    else BinaryAttr(idxMinute, clockMinuteStrIdx, 0x03, clockMinuteStrIdx)
+                )
+            }
+
+            if (clockSecondStrIdx >= 0) {
+                attrs.add(
+                    if (clockSecondId != 0) BinaryAttr(idxSecond, clockSecondStrIdx, 0x01, clockSecondId)
+                    else BinaryAttr(idxSecond, clockSecondStrIdx, 0x03, clockSecondStrIdx)
+                )
+            }
+
+            if (clockCenterStrIdx >= 0) {
+                attrs.add(
+                    if (clockCenterId != 0) BinaryAttr(idxCenter, clockCenterStrIdx, 0x01, clockCenterId)
+                    else BinaryAttr(idxCenter, clockCenterStrIdx, 0x03, clockCenterStrIdx)
+                )
+            }
+
+            attrs.add(BinaryAttr(idxDefaultHour, idxTen, 0x10, 10))
+            attrs.add(BinaryAttr(idxDefaultMinute, idxTen, 0x10, 10))
+            attrs.add(BinaryAttr(idxDefaultSecond, idxThirty, 0x10, 30))
+
+            writeStartTagTyped(xmlBody, line, idxDynamicClock, attrs)
+            writeEndTag(xmlBody, line++, idxDynamicClock)
+        }
+
         writeEndTag(xmlBody, line, idxResources)
 
         return wrapXmlDocument(spBytes, resMapBytes, xmlBody.toByteArray())
@@ -1047,7 +1038,7 @@ object ApkBuilder {
         for (attr in attrs) {
             b.putInt(-1)
             b.putInt(attr.nameIdx)
-            b.putInt(if (attr.valueType == 0x03) attr.rawValueIdx else -1)
+            b.putInt(attr.rawValueIdx)
             b.putShort(8)
             b.put(0)
             b.put(attr.valueType.toByte())
