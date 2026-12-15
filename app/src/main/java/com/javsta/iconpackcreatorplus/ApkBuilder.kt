@@ -55,15 +55,6 @@ data class DynamicCalendarConfig(
     val targets: List<ComponentTarget> = emptyList()
 )
 
-data class DynamicClockConfig(
-    val backgroundUri: Uri? = null,
-    val hourUri: Uri? = null,
-    val minuteUri: Uri? = null,
-    val secondUri: Uri? = null,
-    val centerUri: Uri? = null,
-    val targets: List<ComponentTarget> = emptyList()
-)
-
 object ApkBuilder {
 
     fun buildAndSignIconPackApk(
@@ -75,8 +66,7 @@ object ApkBuilder {
         versionName: String = "1.0",
         packLauncherIconUri: Uri?,
         mappings: List<IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig(),
-        dynamicClock: DynamicClockConfig = DynamicClockConfig()
+        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
     ): String {
         val activeMappings = mappings
             .filter { it.imageUri != null && it.targets.isNotEmpty() }
@@ -101,11 +91,6 @@ object ApkBuilder {
             .filter { it.packageName.isNotBlank() && it.activityName.isNotBlank() }
 
         val hasActiveCalendar = validCalendarDays.isNotEmpty() && validCalendarTargets.isNotEmpty()
-
-        val validClockTargets = dynamicClock.targets
-            .filter { it.packageName.isNotBlank() && it.activityName.isNotBlank() }
-
-        val hasActiveClock = dynamicClock.backgroundUri != null && validClockTargets.isNotEmpty()
 
         val displayPackName = packName.trim().ifEmpty { "Icon Pack" }
         val safeName = displayPackName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "IconPack" }
@@ -139,7 +124,23 @@ object ApkBuilder {
             }
         }
 
-        // 3. Registrar dinámicamente TODOS los drawables + IDs del reloj en resources.arsc
+        // 3. Parchear AndroidManifest.xml binario (cadenas + versionCode + versionName)
+        templateEntries["AndroidManifest.xml"]?.let { manifestBytes ->
+            val withStrings = patchBinaryManifestStrings(
+                manifestBytes,
+                mapOf(
+                    "com.javsta.generated.iconpack" to cleanPkg,
+                    "CustomIconPackName" to displayPackName
+                )
+            )
+            templateEntries["AndroidManifest.xml"] = patchBinaryManifestVersion(
+                axml = withStrings,
+                newVersionCode = safeVersionCode,
+                newVersionName = safeVersionName
+            )
+        }
+
+        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario 1..31) y el nombre del paquete en resources.arsc
         val iconAssetPaths = linkedMapOf<String, String>()
         for (item in activeMappings) {
             iconAssetPaths[item.drawableName] = "res/drawable-nodpi/${item.drawableName}.png"
@@ -156,232 +157,37 @@ object ApkBuilder {
             }
         }
 
-        var clockBgResName = ""
-        var clockHourResName = ""
-        var clockMinuteResName = ""
-        var clockSecondResName = ""
-        var clockCenterResName = ""
-        var clockHourRotResName = ""
-        var clockMinuteRotResName = ""
-        var clockSecondRotResName = ""
-        var clockDynamicLayerResName = ""
-        val activeClockDrawables = mutableListOf<String>()
-
-        if (hasActiveClock) {
-            dynamicClock.backgroundUri?.let { uri ->
-                decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
-                    clockBgResName = "ic_clock_bg"
-                    templateEntries["res/drawable-nodpi/${clockBgResName}.png"] = pngBytes
-                    iconAssetPaths[clockBgResName] = "res/drawable-nodpi/${clockBgResName}.png"
-                    activeClockDrawables.add(clockBgResName)
-                }
-            }
-            if (clockBgResName.isNotEmpty()) {
-                dynamicClock.hourUri?.let { uri ->
-                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
-                        clockHourResName = "ic_clock_hour"
-                        templateEntries["res/drawable-nodpi/${clockHourResName}.png"] = pngBytes
-                        iconAssetPaths[clockHourResName] = "res/drawable-nodpi/${clockHourResName}.png"
-                        activeClockDrawables.add(clockHourResName)
-
-                        clockHourRotResName = "ic_clock_hour_rot"
-                        iconAssetPaths[clockHourRotResName] = "res/drawable/${clockHourRotResName}.xml"
-                    }
-                }
-                dynamicClock.minuteUri?.let { uri ->
-                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
-                        clockMinuteResName = "ic_clock_minute"
-                        templateEntries["res/drawable-nodpi/${clockMinuteResName}.png"] = pngBytes
-                        iconAssetPaths[clockMinuteResName] = "res/drawable-nodpi/${clockMinuteResName}.png"
-                        activeClockDrawables.add(clockMinuteResName)
-
-                        clockMinuteRotResName = "ic_clock_minute_rot"
-                        iconAssetPaths[clockMinuteRotResName] = "res/drawable/${clockMinuteRotResName}.xml"
-                    }
-                }
-                dynamicClock.secondUri?.let { uri ->
-                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
-                        clockSecondResName = "ic_clock_second"
-                        templateEntries["res/drawable-nodpi/${clockSecondResName}.png"] = pngBytes
-                        iconAssetPaths[clockSecondResName] = "res/drawable-nodpi/${clockSecondResName}.png"
-                        activeClockDrawables.add(clockSecondResName)
-
-                        clockSecondRotResName = "ic_clock_second_rot"
-                        iconAssetPaths[clockSecondRotResName] = "res/drawable/${clockSecondRotResName}.xml"
-                    }
-                }
-                dynamicClock.centerUri?.let { uri ->
-                    decodeToStandardPngBytes(context, uri, 192)?.let { pngBytes ->
-                        clockCenterResName = "ic_clock_center"
-                        templateEntries["res/drawable-nodpi/${clockCenterResName}.png"] = pngBytes
-                        iconAssetPaths[clockCenterResName] = "res/drawable-nodpi/${clockCenterResName}.png"
-                        activeClockDrawables.add(clockCenterResName)
-                    }
-                }
-
-                // Drawable <layer-list> nativo para Launcher3 / One4Home / Lawnchair (sin adaptive-icon para evitar fondo negro)
-                clockDynamicLayerResName = "ic_clock_dynamic"
-                iconAssetPaths[clockDynamicLayerResName] = "res/drawable/${clockDynamicLayerResName}.xml"
-            }
-        }
-
-        val clockIdNames = if (clockDynamicLayerResName.isNotEmpty()) {
-            listOf("hour", "minute", "second")
-        } else {
-            emptyList()
-        }
-
-        val assignedDrawableIds = mutableMapOf<String, Int>()
-        val assignedIdResourceIds = mutableMapOf<String, Int>()
-        val assignedIntIds = mutableMapOf<String, Int>()
-
-        val clockIntegerValues = if (clockDynamicLayerResName.isNotEmpty()) {
-            val ints = linkedMapOf<String, Int>()
-            var nextLayerIdx = 1
-            if (clockHourResName.isNotEmpty()) {
-                ints["hour_layer_index"] = nextLayerIdx++
-            }
-            if (clockMinuteResName.isNotEmpty()) {
-                ints["minute_layer_index"] = nextLayerIdx++
-            }
-            if (clockSecondResName.isNotEmpty()) {
-                ints["second_layer_index"] = nextLayerIdx++
-            }
-            ints["default_hour"] = 0
-            ints["default_minute"] = 0
-            ints["default_second"] = 0
-            ints
-        } else {
-            emptyMap()
-        }
-
         templateEntries["resources.arsc"]?.let { arscBytes ->
             templateEntries["resources.arsc"] = patchResourcesArsc(
                 arsc = arscBytes,
                 newDrawables = iconAssetPaths,
-                newIds = clockIdNames,
-                newIntegers = clockIntegerValues,
-                appLabelReplacement = displayPackName,
-                outDrawableIds = assignedDrawableIds,
-                outIdResourceIds = assignedIdResourceIds,
-                outIntegerIds = assignedIntIds
+                appLabelReplacement = displayPackName
             )
         }
 
-        // 4. Construir <rotate> para cada manecilla + <layer-list> principal ic_clock_dynamic.xml
-        if (clockDynamicLayerResName.isNotEmpty()) {
-            val layers = mutableListOf<Pair<Int, Int?>>()
-            val bgId = assignedDrawableIds[clockBgResName] ?: 0
-            if (bgId != 0) layers.add(bgId to null)
-
-            if (clockHourResName.isNotEmpty()) {
-                val hrPngId = assignedDrawableIds[clockHourResName] ?: 0
-                val hrRotId = assignedDrawableIds[clockHourRotResName] ?: 0
-                if (hrPngId != 0 && hrRotId != 0) {
-                    templateEntries["res/drawable/${clockHourRotResName}.xml"] = buildBinaryRotateDrawableXml(hrPngId)
-                    layers.add(hrRotId to assignedIdResourceIds["hour"])
-                }
-            }
-            if (clockMinuteResName.isNotEmpty()) {
-                val minPngId = assignedDrawableIds[clockMinuteResName] ?: 0
-                val minRotId = assignedDrawableIds[clockMinuteRotResName] ?: 0
-                if (minPngId != 0 && minRotId != 0) {
-                    templateEntries["res/drawable/${clockMinuteRotResName}.xml"] = buildBinaryRotateDrawableXml(minPngId)
-                    layers.add(minRotId to assignedIdResourceIds["minute"])
-                }
-            }
-            if (clockSecondResName.isNotEmpty()) {
-                val secPngId = assignedDrawableIds[clockSecondResName] ?: 0
-                val secRotId = assignedDrawableIds[clockSecondRotResName] ?: 0
-                if (secPngId != 0 && secRotId != 0) {
-                    templateEntries["res/drawable/${clockSecondRotResName}.xml"] = buildBinaryRotateDrawableXml(secPngId)
-                    layers.add(secRotId to assignedIdResourceIds["second"])
-                }
-            }
-            if (clockCenterResName.isNotEmpty()) {
-                val ctrId = assignedDrawableIds[clockCenterResName] ?: 0
-                if (ctrId != 0) layers.add(ctrId to null)
-            }
-
-            templateEntries["res/drawable/${clockDynamicLayerResName}.xml"] = buildBinaryLayerListXml(layers)
-        }
-
-        // 5. Parchear AndroidManifest.xml binario
-        templateEntries["AndroidManifest.xml"]?.let { manifestBytes ->
-            val withStrings = patchBinaryManifestStrings(
-                manifestBytes,
-                mapOf(
-                    "com.javsta.generated.iconpack" to cleanPkg,
-                    "CustomIconPackName" to displayPackName
-                )
-            )
-            val withVersion = patchBinaryManifestVersion(
-                axml = withStrings,
-                newVersionCode = safeVersionCode,
-                newVersionName = safeVersionName
-            )
-            val clockLayerDrawableId = assignedDrawableIds[clockDynamicLayerResName] ?: 0
-            templateEntries["AndroidManifest.xml"] = if (clockLayerDrawableId != 0) {
-                injectLauncher3ClockMetadata(withVersion, clockLayerDrawableId)
-            } else {
-                withVersion
-            }
-        }
-
-        // 6. Escribir appfilter.xml y drawable.xml
+        // 5. Escribir appfilter.xml y drawable.xml
         val effectiveCalendar = if (activeCalendarDrawables.isNotEmpty()) {
             dynamicCalendar.copy(prefix = cleanCalendarPrefix, targets = validCalendarTargets)
         } else {
             DynamicCalendarConfig()
         }
 
-        val effectiveClockTargets = if (clockBgResName.isNotEmpty()) validClockTargets else emptyList()
-        val itemClockDrawable = if (clockDynamicLayerResName.isNotEmpty()) clockDynamicLayerResName else clockBgResName
-
-        val appFilterText = generateAppFilterXml(
-            mappings = activeMappings,
-            dynamicCalendar = effectiveCalendar,
-            clockTargets = effectiveClockTargets,
-            clockItemDrawable = itemClockDrawable,
-            clockBgRes = clockBgResName,
-            clockHourRes = clockHourResName,
-            clockMinuteRes = clockMinuteResName,
-            clockSecondRes = clockSecondResName,
-            clockCenterRes = clockCenterResName
-        )
-        val drawableText = generateDrawableXml(
-            mappings = activeMappings,
-            calendarDrawables = activeCalendarDrawables,
-            clockDrawables = activeClockDrawables
-        )
+        val appFilterText = generateAppFilterXml(activeMappings, effectiveCalendar)
+        val drawableText = generateDrawableXml(activeMappings, activeCalendarDrawables)
 
         templateEntries["assets/appfilter.xml"] = appFilterText.toByteArray(Charsets.UTF_8)
         templateEntries["assets/drawable.xml"] = drawableText.toByteArray(Charsets.UTF_8)
-        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(
-            mappings = activeMappings,
-            dynamicCalendar = effectiveCalendar,
-            clockTargets = effectiveClockTargets,
-            clockItemDrawable = itemClockDrawable,
-            clockBgRes = clockBgResName,
-            clockHourRes = clockHourResName,
-            clockMinuteRes = clockMinuteResName,
-            clockSecondRes = clockSecondResName,
-            clockCenterRes = clockCenterResName
-        )
-        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(
-            mappings = activeMappings,
-            calendarDrawables = activeCalendarDrawables,
-            clockDrawables = activeClockDrawables
-        )
+        templateEntries["res/xml/appfilter.xml"] = buildBinaryAppFilterXml(activeMappings, effectiveCalendar)
+        templateEntries["res/xml/drawable.xml"] = buildBinaryDrawableXml(activeMappings, activeCalendarDrawables)
 
-        // 7. Escribir cada PNG real en res/drawable-nodpi/<drawableName>.png
+        // 6. Escribir cada PNG real en res/drawable-nodpi/<drawableName>.png
         for (item in activeMappings) {
             val uri = item.imageUri ?: continue
             val pngBytes = decodeToStandardPngBytes(context, uri, 192) ?: continue
             templateEntries["res/drawable-nodpi/${item.drawableName}.png"] = pngBytes
         }
 
-        // 8. Empaquetar APK sin firmar (resources.arsc, classes.dex y .png STORED sin compresión)
+        // 7. Empaquetar APK sin firmar (resources.arsc, classes.dex y .png STORED sin compresión)
         ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
             for ((name, data) in templateEntries) {
                 val entry = ZipEntry(name)
@@ -398,7 +204,7 @@ object ApkBuilder {
             }
         }
 
-        // 9. Firmar con Google apksig (v1 + v2 + v3)
+        // 8. Firmar con Google apksig (v1 + v2 + v3)
         val signerConfig = createSelfSignedSignerConfig()
         val signer = ApkSigner.Builder(listOf(signerConfig))
             .setInputApk(unsignedApk)
@@ -409,341 +215,12 @@ object ApkBuilder {
             .build()
         signer.sign()
 
-        // 10. Guardar en Descargas/IconPackCreatorPlus
+        // 9. Guardar en Descargas/IconPackCreatorPlus
         saveToPublicDownloads(context, signedCacheApk, outputFileName)
 
         unsignedApk.delete()
         signedCacheApk.delete()
         return outputFileName
-    }
-
-    /**
-     * Genera un <rotate> binario de Android para que Launcher3 / One4Home rote la manecilla con setLevel(0..10000)
-     */
-    private fun buildBinaryRotateDrawableXml(targetDrawableId: Int): ByteArray {
-        val fullStringList = listOf(
-            "drawable",
-            "fromDegrees",
-            "toDegrees",
-            "pivotX",
-            "pivotY",
-            "android",
-            "http://schemas.android.com/apk/res/android",
-            "rotate"
-        )
-        val fullResMap = intArrayOf(
-            0x01010199,
-            0x010101b3,
-            0x010101b4,
-            0x010101b5,
-            0x010101b6,
-            0,
-            0,
-            0
-        )
-
-        val spBytes = buildStringPoolChunk(fullStringList)
-        val resMapBytes = buildResourceMapChunk(fullResMap)
-
-        val body = ByteArrayOutputStream()
-        var line = 2
-
-        val nsStartBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        nsStartBuf.putShort(0x0100)
-        nsStartBuf.putShort(16)
-        nsStartBuf.putInt(24)
-        nsStartBuf.putInt(line)
-        nsStartBuf.putInt(-1)
-        nsStartBuf.putInt(5) // "android"
-        nsStartBuf.putInt(6) // uri
-        body.write(nsStartBuf.array())
-
-        // 50% en formato TYPE_FRACTION (0x06): 0x40000001
-        val fiftyPercentFraction = 0x40000001
-
-        val attrs = listOf(
-            AxmlAttr(nsIdx = 6, nameIdx = 0, rawValIdx = -1, type = 0x01, data = targetDrawableId),
-            AxmlAttr(nsIdx = 6, nameIdx = 1, rawValIdx = -1, type = 0x04, data = java.lang.Float.floatToRawIntBits(0f)),
-            AxmlAttr(nsIdx = 6, nameIdx = 2, rawValIdx = -1, type = 0x04, data = java.lang.Float.floatToRawIntBits(360f)),
-            AxmlAttr(nsIdx = 6, nameIdx = 3, rawValIdx = -1, type = 0x06, data = fiftyPercentFraction),
-            AxmlAttr(nsIdx = 6, nameIdx = 4, rawValIdx = -1, type = 0x06, data = fiftyPercentFraction)
-        )
-
-        writeStartTagFull(body, line, -1, 7, attrs)
-        writeEndTagFull(body, line++, -1, 7)
-
-        val nsEndBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        nsEndBuf.putShort(0x0101)
-        nsEndBuf.putShort(16)
-        nsEndBuf.putInt(24)
-        nsEndBuf.putInt(line)
-        nsEndBuf.putInt(-1)
-        nsEndBuf.putInt(5)
-        nsEndBuf.putInt(6)
-        body.write(nsEndBuf.array())
-
-        return wrapXmlDocument(spBytes, resMapBytes, body.toByteArray())
-    }
-
-    /**
-     * Genera res/drawable/ic_clock_dynamic.xml (<layer-list>) binario para Launcher3 / One4Home / Lawnchair
-     */
-    private fun buildBinaryLayerListXml(layers: List<Pair<Int, Int?>>): ByteArray {
-        val fullStringList = listOf("id", "drawable", "android", "http://schemas.android.com/apk/res/android", "layer-list", "item")
-        val fullResMap = intArrayOf(0x010100d0, 0x01010199, 0, 0, 0, 0)
-        val finalSpBytes = buildStringPoolChunk(fullStringList)
-        val finalResMapBytes = buildResourceMapChunk(fullResMap)
-
-        val body = ByteArrayOutputStream()
-        var line = 2
-
-        val nsStartBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        nsStartBuf.putShort(0x0100)
-        nsStartBuf.putShort(16)
-        nsStartBuf.putInt(24)
-        nsStartBuf.putInt(line)
-        nsStartBuf.putInt(-1)
-        nsStartBuf.putInt(2) // "android"
-        nsStartBuf.putInt(3) // uri
-        body.write(nsStartBuf.array())
-
-        // <layer-list>
-        writeStartTagFull(body, line++, -1, 4, emptyList())
-
-        for ((drawableId, itemId) in layers) {
-            val attrs = mutableListOf<AxmlAttr>()
-            if (itemId != null && itemId != 0) {
-                attrs.add(AxmlAttr(nsIdx = 3, nameIdx = 0, rawValIdx = -1, type = 0x01, data = itemId))
-            }
-            attrs.add(AxmlAttr(nsIdx = 3, nameIdx = 1, rawValIdx = -1, type = 0x01, data = drawableId))
-            writeStartTagFull(body, line, -1, 5, attrs)
-            writeEndTagFull(body, line++, -1, 5)
-        }
-
-        // </layer-list>
-        writeEndTagFull(body, line++, -1, 4)
-
-        // Namespace end
-        val nsEndBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        nsEndBuf.putShort(0x0101)
-        nsEndBuf.putShort(16)
-        nsEndBuf.putInt(24)
-        nsEndBuf.putInt(line)
-        nsEndBuf.putInt(-1)
-        nsEndBuf.putInt(2)
-        nsEndBuf.putInt(3)
-        body.write(nsEndBuf.array())
-
-        return wrapXmlDocument(finalSpBytes, finalResMapBytes, body.toByteArray())
-    }
-
-    /**
-     * Inyecta <meta-data android:name="com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND" android:resource="@drawable/ic_clock_dynamic" />
-     * dentro de <application> en AndroidManifest.xml binario
-     */
-    private fun injectLauncher3ClockMetadata(axml: ByteArray, clockDrawableId: Int): ByteArray {
-        val buf = ByteBuffer.wrap(axml).order(ByteOrder.LITTLE_ENDIAN)
-        if (buf.getShort(0).toInt() != 0x0003) return axml
-        val headerSize = buf.getShort(2).toInt()
-
-        val spOffset = headerSize
-        if (buf.getShort(spOffset).toInt() != 0x0001) return axml
-        val spChunkSize = buf.getInt(spOffset + 4)
-        val styleCount = buf.getInt(spOffset + 12)
-        val flags = buf.getInt(spOffset + 16)
-        val stylesStart = buf.getInt(spOffset + 24)
-        if ((flags and (1 shl 8)) == 0) return axml
-
-        val origStrings = readStringPool(axml, spOffset)
-        val restOfFile = axml.copyOfRange(spOffset + spChunkSize, axml.size)
-        val restBuf = ByteBuffer.wrap(restOfFile).order(ByteOrder.LITTLE_ENDIAN)
-
-        var origResIds = IntArray(0)
-        var cursor = 0
-        while (cursor + 8 <= restOfFile.size) {
-            val cType = restBuf.getShort(cursor).toInt() and 0xFFFF
-            val cSize = restBuf.getInt(cursor + 4)
-            if (cSize <= 0 || cursor + cSize > restOfFile.size) break
-            if (cType == 0x0180) {
-                val count = (cSize - 8) / 4
-                origResIds = IntArray(count) { i -> restBuf.getInt(cursor + 8 + i * 4) }
-                break
-            }
-            cursor += cSize
-        }
-
-        val strings = origStrings.toMutableList()
-        val resIds = origResIds.toMutableList()
-
-        fun ensureStr(s: String): Int {
-            val existing = strings.indexOf(s)
-            if (existing >= 0) return existing
-            strings.add(s)
-            return strings.size - 1
-        }
-
-        val androidNsIdx = ensureStr("http://schemas.android.com/apk/res/android")
-        val metaDataTagIdx = ensureStr("meta-data")
-        val metaKeyClockIdx = ensureStr("com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND")
-
-        var nameAttrIdx = resIds.indexOf(0x01010003)
-        var resourceAttrIdx = resIds.indexOf(0x01010025)
-
-        if (nameAttrIdx < 0) {
-            nameAttrIdx = strings.indexOf("name").takeIf { it >= 0 } ?: ensureStr("name")
-            while (resIds.size <= nameAttrIdx) resIds.add(0)
-            resIds[nameAttrIdx] = 0x01010003
-        }
-        if (resourceAttrIdx < 0) {
-            resourceAttrIdx = strings.indexOf("resource").takeIf { it >= 0 } ?: ensureStr("resource")
-            while (resIds.size <= resourceAttrIdx) resIds.add(0)
-            resIds[resourceAttrIdx] = 0x01010025
-        }
-
-        val newBody = ByteArrayOutputStream()
-        cursor = 0
-        var injected = false
-        while (cursor + 8 <= restOfFile.size) {
-            val cType = restBuf.getShort(cursor).toInt() and 0xFFFF
-            val cSize = restBuf.getInt(cursor + 4)
-            if (cSize <= 0 || cursor + cSize > restOfFile.size) break
-
-            if (cType == 0x0180) {
-                newBody.write(buildResourceMapChunk(resIds.toIntArray()))
-            } else if (cType == 0x0103 && !injected) {
-                val tagNameIdx = restBuf.getInt(cursor + 20)
-                if (tagNameIdx in strings.indices && strings[tagNameIdx] == "application") {
-                    val line = restBuf.getInt(cursor + 8)
-                    val attrs = listOf(
-                        AxmlAttr(
-                            nsIdx = androidNsIdx,
-                            nameIdx = nameAttrIdx,
-                            rawValIdx = metaKeyClockIdx,
-                            type = 0x03,
-                            data = metaKeyClockIdx
-                        ),
-                        AxmlAttr(
-                            nsIdx = androidNsIdx,
-                            nameIdx = resourceAttrIdx,
-                            rawValIdx = -1,
-                            type = 0x01,
-                            data = clockDrawableId
-                        )
-                    ).sortedBy { resIds.getOrElse(it.nameIdx) { Int.MAX_VALUE } }
-
-                    writeStartTagFull(newBody, line, -1, metaDataTagIdx, attrs)
-                    writeEndTagFull(newBody, line, -1, metaDataTagIdx)
-                    injected = true
-                }
-                newBody.write(restOfFile, cursor, cSize)
-            } else {
-                newBody.write(restOfFile, cursor, cSize)
-            }
-            cursor += cSize
-        }
-
-        val newOffsets = IntArray(strings.size)
-        val newData = ByteArrayOutputStream()
-        for (i in strings.indices) {
-            newOffsets[i] = newData.size()
-            val s = strings[i]
-            val utf8Bytes = s.toByteArray(Charsets.UTF_8)
-            writeVarLen(newData, s.length)
-            writeVarLen(newData, utf8Bytes.size)
-            newData.write(utf8Bytes)
-            newData.write(0)
-        }
-        while (newData.size() % 4 != 0) newData.write(0)
-
-        val stylesBytes = if (stylesStart > 0 && styleCount > 0) {
-            val stylesLen = spChunkSize - stylesStart
-            axml.copyOfRange(spOffset + stylesStart, spOffset + stylesStart + stylesLen)
-        } else {
-            ByteArray(0)
-        }
-
-        val newStringsStart = 28 + strings.size * 4 + styleCount * 4
-        val newStylesStart = if (stylesBytes.isNotEmpty()) newStringsStart + newData.size() else 0
-        val newSpChunkSize = newStringsStart + newData.size() + stylesBytes.size
-
-        val bodyBytes = newBody.toByteArray()
-        val newTotalSize = headerSize + newSpChunkSize + bodyBytes.size
-        val out = ByteBuffer.allocate(newTotalSize).order(ByteOrder.LITTLE_ENDIAN)
-        out.put(axml, 0, headerSize)
-        out.putInt(4, newTotalSize)
-
-        out.putShort(0x0001)
-        out.putShort(28)
-        out.putInt(newSpChunkSize)
-        out.putInt(strings.size)
-        out.putInt(styleCount)
-        out.putInt(flags)
-        out.putInt(newStringsStart)
-        out.putInt(newStylesStart)
-
-        for (off in newOffsets) out.putInt(off)
-        if (styleCount > 0) {
-            out.put(axml, spOffset + 28 + origStrings.size * 4, styleCount * 4)
-        }
-        out.put(newData.toByteArray())
-        out.put(stylesBytes)
-        out.put(bodyBytes)
-
-        return out.array()
-    }
-
-    private data class AxmlAttr(
-        val nsIdx: Int,
-        val nameIdx: Int,
-        val rawValIdx: Int,
-        val type: Int,
-        val data: Int
-    )
-
-    private fun writeStartTagFull(
-        out: ByteArrayOutputStream,
-        line: Int,
-        nsIdx: Int,
-        nameIdx: Int,
-        attrs: List<AxmlAttr>
-    ) {
-        val size = 36 + attrs.size * 20
-        val b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
-        b.putShort(0x0102)
-        b.putShort(16)
-        b.putInt(size)
-        b.putInt(line)
-        b.putInt(-1)
-        b.putInt(nsIdx)
-        b.putInt(nameIdx)
-        b.putShort(20)
-        b.putShort(20)
-        b.putShort(attrs.size.toShort())
-        b.putShort(0)
-        b.putShort(0)
-        b.putShort(0)
-        for (a in attrs) {
-            b.putInt(a.nsIdx)
-            b.putInt(a.nameIdx)
-            b.putInt(a.rawValIdx)
-            b.putShort(8)
-            b.put(0)
-            b.put(a.type.toByte())
-            b.putInt(a.data)
-        }
-        out.write(b.array())
-    }
-
-    private fun writeEndTagFull(out: ByteArrayOutputStream, line: Int, nsIdx: Int, nameIdx: Int) {
-        val b = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        b.putShort(0x0103)
-        b.putShort(16)
-        b.putInt(24)
-        b.putInt(line)
-        b.putInt(-1)
-        b.putInt(nsIdx)
-        b.putInt(nameIdx)
-        out.write(b.array())
     }
 
     private fun patchBinaryManifestVersion(
@@ -867,12 +344,7 @@ object ApkBuilder {
     private fun patchResourcesArsc(
         arsc: ByteArray,
         newDrawables: Map<String, String>,
-        newIds: List<String>,
-        newIntegers: Map<String, Int>,
-        appLabelReplacement: String,
-        outDrawableIds: MutableMap<String, Int>,
-        outIdResourceIds: MutableMap<String, Int>,
-        outIntegerIds: MutableMap<String, Int>
+        appLabelReplacement: String
     ): ByteArray {
         val buf = ByteBuffer.wrap(arsc).order(ByteOrder.LITTLE_ENDIAN)
         if (buf.getShort(0).toInt() != 0x0002) return arsc
@@ -902,32 +374,14 @@ object ApkBuilder {
         if (buf.getShort(pkgOffset).toInt() != 0x0200) return arsc
         val pkgHeaderSize = buf.getShort(pkgOffset + 2).toInt()
         val pkgChunkSize = buf.getInt(pkgOffset + 4)
-        val packageId = buf.getInt(pkgOffset + 8)
         val typeStringsRel = buf.getInt(pkgOffset + 268)
         val keyStringsRel = buf.getInt(pkgOffset + 276)
 
         val typeStringsOffset = pkgOffset + typeStringsRel
         val typeStringsChunkSize = buf.getInt(typeStringsOffset + 4)
-        val origTypeStrings = readStringPool(arsc, typeStringsOffset).toMutableList()
-
-        val drawableTypeId = origTypeStrings.indexOf("drawable") + 1
+        val typeStrings = readStringPool(arsc, typeStringsOffset)
+        val drawableTypeId = typeStrings.indexOf("drawable") + 1
         if (drawableTypeId <= 0) return arsc
-
-        var idTypeId = origTypeStrings.indexOf("id") + 1
-        val needsNewIdType = newIds.isNotEmpty() && idTypeId <= 0
-        if (needsNewIdType) {
-            origTypeStrings.add("id")
-            idTypeId = origTypeStrings.size
-        }
-
-        var integerTypeId = origTypeStrings.indexOf("integer") + 1
-        val needsNewIntegerType = newIntegers.isNotEmpty() && integerTypeId <= 0
-        if (needsNewIntegerType) {
-            origTypeStrings.add("integer")
-            integerTypeId = origTypeStrings.size
-        }
-
-        val newTypeSpBytes = buildStringPoolChunk(origTypeStrings)
 
         val keyStringsOffset = pkgOffset + keyStringsRel
         val keyStringsChunkSize = buf.getInt(keyStringsOffset + 4)
@@ -937,16 +391,6 @@ object ApkBuilder {
         for (resName in newDrawables.keys) {
             resNameKeyIndices[resName] = keyStrings.size
             keyStrings.add(resName)
-        }
-        val idNameKeyIndices = mutableMapOf<String, Int>()
-        for (idName in newIds) {
-            idNameKeyIndices[idName] = keyStrings.size
-            keyStrings.add(idName)
-        }
-        val intNameKeyIndices = mutableMapOf<String, Int>()
-        for (intName in newIntegers.keys) {
-            intNameKeyIndices[intName] = keyStrings.size
-            keyStrings.add(intName)
         }
         val newKeySpBytes = buildStringPoolChunk(keyStrings)
 
@@ -960,177 +404,66 @@ object ApkBuilder {
             val cHeaderSize = buf.getShort(cursor + 2).toInt() and 0xFFFF
             val cSize = buf.getInt(cursor + 4)
 
-            if (cType == 0x0202) {
+            if (cType == 0x0202 && newDrawables.isNotEmpty()) {
                 val id = arsc[cursor + 8].toInt() and 0xFF
                 val entryCount = buf.getInt(cursor + 12)
-                when {
-                    id == drawableTypeId && newDrawables.isNotEmpty() -> {
-                        val totalEntries = entryCount + newDrawables.size
-                        val newSpecSize = cHeaderSize + totalEntries * 4
-                        val sb = ByteBuffer.allocate(newSpecSize).order(ByteOrder.LITTLE_ENDIAN)
-                        sb.put(arsc, cursor, cHeaderSize)
-                        sb.putInt(4, newSpecSize)
-                        sb.putInt(12, totalEntries)
-                        sb.put(arsc, cursor + cHeaderSize, entryCount * 4)
-                        repeat(newDrawables.size) { sb.putInt(0) }
-                        newPkgBody.write(sb.array())
-                    }
-                    id == idTypeId && !needsNewIdType && newIds.isNotEmpty() -> {
-                        val totalEntries = entryCount + newIds.size
-                        val newSpecSize = cHeaderSize + totalEntries * 4
-                        val sb = ByteBuffer.allocate(newSpecSize).order(ByteOrder.LITTLE_ENDIAN)
-                        sb.put(arsc, cursor, cHeaderSize)
-                        sb.putInt(4, newSpecSize)
-                        sb.putInt(12, totalEntries)
-                        sb.put(arsc, cursor + cHeaderSize, entryCount * 4)
-                        repeat(newIds.size) { sb.putInt(0) }
-                        newPkgBody.write(sb.array())
-                    }
-                    id == integerTypeId && !needsNewIntegerType && newIntegers.isNotEmpty() -> {
-                        val totalEntries = entryCount + newIntegers.size
-                        val newSpecSize = cHeaderSize + totalEntries * 4
-                        val sb = ByteBuffer.allocate(newSpecSize).order(ByteOrder.LITTLE_ENDIAN)
-                        sb.put(arsc, cursor, cHeaderSize)
-                        sb.putInt(4, newSpecSize)
-                        sb.putInt(12, totalEntries)
-                        sb.put(arsc, cursor + cHeaderSize, entryCount * 4)
-                        repeat(newIntegers.size) { sb.putInt(0) }
-                        newPkgBody.write(sb.array())
-                    }
-                    else -> newPkgBody.write(arsc, cursor, cSize)
+                if (id == drawableTypeId) {
+                    val totalEntries = entryCount + newDrawables.size
+                    val newSpecSize = cHeaderSize + totalEntries * 4
+                    val sb = ByteBuffer.allocate(newSpecSize).order(ByteOrder.LITTLE_ENDIAN)
+                    sb.put(arsc, cursor, cHeaderSize)
+                    sb.putInt(4, newSpecSize)
+                    sb.putInt(12, totalEntries)
+                    sb.put(arsc, cursor + cHeaderSize, entryCount * 4)
+                    repeat(newDrawables.size) { sb.putInt(0) }
+                    newPkgBody.write(sb.array())
+                } else {
+                    newPkgBody.write(arsc, cursor, cSize)
                 }
-            } else if (cType == 0x0201) {
+            } else if (cType == 0x0201 && newDrawables.isNotEmpty()) {
                 val id = arsc[cursor + 8].toInt() and 0xFF
                 val entryCount = buf.getInt(cursor + 12)
                 val entriesStart = buf.getInt(cursor + 16)
-                when {
-                    id == drawableTypeId && newDrawables.isNotEmpty() -> {
-                        val totalEntries = entryCount + newDrawables.size
-                        val origOffsetsBase = cursor + cHeaderSize
-                        val origDataBase = cursor + entriesStart
-                        val origDataLen = cSize - entriesStart
+                if (id == drawableTypeId) {
+                    val totalEntries = entryCount + newDrawables.size
+                    val origOffsetsBase = cursor + cHeaderSize
+                    val origDataBase = cursor + entriesStart
+                    val origDataLen = cSize - entriesStart
 
-                        val newEntriesStart = cHeaderSize + totalEntries * 4
-                        val newEntriesData = ByteArrayOutputStream()
-                        newEntriesData.write(arsc, origDataBase, origDataLen)
+                    val newEntriesStart = cHeaderSize + totalEntries * 4
+                    val newEntriesData = ByteArrayOutputStream()
+                    newEntriesData.write(arsc, origDataBase, origDataLen)
 
-                        val newOffsets = IntArray(totalEntries)
-                        for (i in 0 until entryCount) {
-                            newOffsets[i] = buf.getInt(origOffsetsBase + i * 4)
-                        }
-
-                        var idx = entryCount
-                        for (resName in newDrawables.keys) {
-                            val fullResId = ((packageId and 0xFF) shl 24) or ((drawableTypeId and 0xFF) shl 16) or (idx and 0xFFFF)
-                            outDrawableIds[resName] = fullResId
-
-                            newOffsets[idx++] = newEntriesData.size()
-                            val entryBuf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                            entryBuf.putShort(8)
-                            entryBuf.putShort(0)
-                            entryBuf.putInt(resNameKeyIndices.getValue(resName))
-                            entryBuf.putShort(8)
-                            entryBuf.put(0)
-                            entryBuf.put(0x03)
-                            entryBuf.putInt(filePathGlobalIndices.getValue(resName))
-                            newEntriesData.write(entryBuf.array())
-                        }
-
-                        val newTypeSize = newEntriesStart + newEntriesData.size()
-                        val tb = ByteBuffer.allocate(newTypeSize).order(ByteOrder.LITTLE_ENDIAN)
-                        tb.put(arsc, cursor, cHeaderSize)
-                        tb.putInt(4, newTypeSize)
-                        tb.putInt(12, totalEntries)
-                        tb.putInt(16, newEntriesStart)
-                        for (off in newOffsets) tb.putInt(off)
-                        tb.put(newEntriesData.toByteArray())
-                        newPkgBody.write(tb.array())
+                    val newOffsets = IntArray(totalEntries)
+                    for (i in 0 until entryCount) {
+                        newOffsets[i] = buf.getInt(origOffsetsBase + i * 4)
                     }
-                    id == idTypeId && !needsNewIdType && newIds.isNotEmpty() -> {
-                        val totalEntries = entryCount + newIds.size
-                        val origOffsetsBase = cursor + cHeaderSize
-                        val origDataBase = cursor + entriesStart
-                        val origDataLen = cSize - entriesStart
 
-                        val newEntriesStart = cHeaderSize + totalEntries * 4
-                        val newEntriesData = ByteArrayOutputStream()
-                        newEntriesData.write(arsc, origDataBase, origDataLen)
-
-                        val newOffsets = IntArray(totalEntries)
-                        for (i in 0 until entryCount) {
-                            newOffsets[i] = buf.getInt(origOffsetsBase + i * 4)
-                        }
-
-                        var idx = entryCount
-                        for (idName in newIds) {
-                            val fullResId = ((packageId and 0xFF) shl 24) or ((idTypeId and 0xFF) shl 16) or (idx and 0xFFFF)
-                            outIdResourceIds[idName] = fullResId
-
-                            newOffsets[idx++] = newEntriesData.size()
-                            val entryBuf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                            entryBuf.putShort(8)
-                            entryBuf.putShort(0)
-                            entryBuf.putInt(idNameKeyIndices.getValue(idName))
-                            entryBuf.putShort(8)
-                            entryBuf.put(0)
-                            entryBuf.put(0x12)
-                            entryBuf.putInt(0)
-                            newEntriesData.write(entryBuf.array())
-                        }
-
-                        val newTypeSize = newEntriesStart + newEntriesData.size()
-                        val tb = ByteBuffer.allocate(newTypeSize).order(ByteOrder.LITTLE_ENDIAN)
-                        tb.put(arsc, cursor, cHeaderSize)
-                        tb.putInt(4, newTypeSize)
-                        tb.putInt(12, totalEntries)
-                        tb.putInt(16, newEntriesStart)
-                        for (off in newOffsets) tb.putInt(off)
-                        tb.put(newEntriesData.toByteArray())
-                        newPkgBody.write(tb.array())
+                    var idx = entryCount
+                    for (resName in newDrawables.keys) {
+                        newOffsets[idx++] = newEntriesData.size()
+                        val entryBuf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                        entryBuf.putShort(8)
+                        entryBuf.putShort(0)
+                        entryBuf.putInt(resNameKeyIndices.getValue(resName))
+                        entryBuf.putShort(8)
+                        entryBuf.put(0)
+                        entryBuf.put(0x03)
+                        entryBuf.putInt(filePathGlobalIndices.getValue(resName))
+                        newEntriesData.write(entryBuf.array())
                     }
-                    id == integerTypeId && !needsNewIntegerType && newIntegers.isNotEmpty() -> {
-                        val totalEntries = entryCount + newIntegers.size
-                        val origOffsetsBase = cursor + cHeaderSize
-                        val origDataBase = cursor + entriesStart
-                        val origDataLen = cSize - entriesStart
 
-                        val newEntriesStart = cHeaderSize + totalEntries * 4
-                        val newEntriesData = ByteArrayOutputStream()
-                        newEntriesData.write(arsc, origDataBase, origDataLen)
-
-                        val newOffsets = IntArray(totalEntries)
-                        for (i in 0 until entryCount) {
-                            newOffsets[i] = buf.getInt(origOffsetsBase + i * 4)
-                        }
-
-                        var idx = entryCount
-                        for ((intName, intVal) in newIntegers) {
-                            val fullResId = ((packageId and 0xFF) shl 24) or ((integerTypeId and 0xFF) shl 16) or (idx and 0xFFFF)
-                            outIntegerIds[intName] = fullResId
-
-                            newOffsets[idx++] = newEntriesData.size()
-                            val entryBuf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                            entryBuf.putShort(8)
-                            entryBuf.putShort(0)
-                            entryBuf.putInt(intNameKeyIndices.getValue(intName))
-                            entryBuf.putShort(8)
-                            entryBuf.put(0)
-                            entryBuf.put(0x10)
-                            entryBuf.putInt(intVal)
-                            newEntriesData.write(entryBuf.array())
-                        }
-
-                        val newTypeSize = newEntriesStart + newEntriesData.size()
-                        val tb = ByteBuffer.allocate(newTypeSize).order(ByteOrder.LITTLE_ENDIAN)
-                        tb.put(arsc, cursor, cHeaderSize)
-                        tb.putInt(4, newTypeSize)
-                        tb.putInt(12, totalEntries)
-                        tb.putInt(16, newEntriesStart)
-                        for (off in newOffsets) tb.putInt(off)
-                        tb.put(newEntriesData.toByteArray())
-                        newPkgBody.write(tb.array())
-                    }
-                    else -> newPkgBody.write(arsc, cursor, cSize)
+                    val newTypeSize = newEntriesStart + newEntriesData.size()
+                    val tb = ByteBuffer.allocate(newTypeSize).order(ByteOrder.LITTLE_ENDIAN)
+                    tb.put(arsc, cursor, cHeaderSize)
+                    tb.putInt(4, newTypeSize)
+                    tb.putInt(12, totalEntries)
+                    tb.putInt(16, newEntriesStart)
+                    for (off in newOffsets) tb.putInt(off)
+                    tb.put(newEntriesData.toByteArray())
+                    newPkgBody.write(tb.array())
+                } else {
+                    newPkgBody.write(arsc, cursor, cSize)
                 }
             } else {
                 newPkgBody.write(arsc, cursor, cSize)
@@ -1138,34 +471,8 @@ object ApkBuilder {
             cursor += cSize
         }
 
-        if (needsNewIdType && newIds.isNotEmpty()) {
-            writeNewSimpleTypeChunks(
-                out = newPkgBody,
-                packageId = packageId,
-                typeId = idTypeId,
-                entries = newIds.map { idName ->
-                    val idx = newIds.indexOf(idName)
-                    outIdResourceIds[idName] = ((packageId and 0xFF) shl 24) or ((idTypeId and 0xFF) shl 16) or idx
-                    Triple(idNameKeyIndices.getValue(idName), 0x12, 0)
-                }
-            )
-        }
-
-        if (needsNewIntegerType && newIntegers.isNotEmpty()) {
-            val intList = newIntegers.entries.toList()
-            writeNewSimpleTypeChunks(
-                out = newPkgBody,
-                packageId = packageId,
-                typeId = integerTypeId,
-                entries = intList.mapIndexed { idx, (intName, intVal) ->
-                    outIntegerIds[intName] = ((packageId and 0xFF) shl 24) or ((integerTypeId and 0xFF) shl 16) or idx
-                    Triple(intNameKeyIndices.getValue(intName), 0x10, intVal)
-                }
-            )
-        }
-
         val newTypeStringsRel = pkgHeaderSize
-        val newKeyStringsRel = newTypeStringsRel + newTypeSpBytes.size
+        val newKeyStringsRel = newTypeStringsRel + typeStringsChunkSize
         val pkgBodyBytes = newPkgBody.toByteArray()
         val newPkgChunkSize = newKeyStringsRel + newKeySpBytes.size + pkgBodyBytes.size
 
@@ -1174,7 +481,7 @@ object ApkBuilder {
         pkgBuf.putInt(4, newPkgChunkSize)
         pkgBuf.putInt(268, newTypeStringsRel)
         pkgBuf.putInt(276, newKeyStringsRel)
-        pkgBuf.put(newTypeSpBytes)
+        pkgBuf.put(arsc, typeStringsOffset, typeStringsChunkSize)
         pkgBuf.put(newKeySpBytes)
         pkgBuf.put(pkgBodyBytes)
 
@@ -1188,57 +495,6 @@ object ApkBuilder {
         out.put(restAfterPkg)
 
         return out.array()
-    }
-
-    private fun writeNewSimpleTypeChunks(
-        out: ByteArrayOutputStream,
-        packageId: Int,
-        typeId: Int,
-        entries: List<Triple<Int, Int, Int>>
-    ) {
-        val count = entries.size
-        val specHeaderSize = 16
-        val specSize = specHeaderSize + count * 4
-        val sb = ByteBuffer.allocate(specSize).order(ByteOrder.LITTLE_ENDIAN)
-        sb.putShort(0x0202)
-        sb.putShort(specHeaderSize.toShort())
-        sb.putInt(specSize)
-        sb.put(typeId.toByte())
-        sb.put(0)
-        sb.putShort(0)
-        sb.putInt(count)
-        repeat(count) { sb.putInt(0) }
-        out.write(sb.array())
-
-        val typeHeaderSize = 20 + 48
-        val entriesStart = typeHeaderSize + count * 4
-        val entriesDataSize = count * 16
-        val typeSize = entriesStart + entriesDataSize
-        val tb = ByteBuffer.allocate(typeSize).order(ByteOrder.LITTLE_ENDIAN)
-        tb.putShort(0x0201)
-        tb.putShort(typeHeaderSize.toShort())
-        tb.putInt(typeSize)
-        tb.put(typeId.toByte())
-        tb.put(0)
-        tb.putShort(0)
-        tb.putInt(count)
-        tb.putInt(entriesStart)
-        tb.putInt(48)
-        tb.position(typeHeaderSize)
-
-        for (i in 0 until count) {
-            tb.putInt(i * 16)
-        }
-        for ((keyIdx, dataType, dataVal) in entries) {
-            tb.putShort(8)
-            tb.putShort(0)
-            tb.putInt(keyIdx)
-            tb.putShort(8)
-            tb.put(0)
-            tb.put(dataType.toByte())
-            tb.putInt(dataVal)
-        }
-        out.write(tb.array())
     }
 
     private fun readStringPool(data: ByteArray, spOffset: Int): List<String> {
@@ -1313,14 +569,7 @@ object ApkBuilder {
 
     private fun generateAppFilterXml(
         mappings: List<IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig,
-        clockTargets: List<ComponentTarget>,
-        clockItemDrawable: String,
-        clockBgRes: String,
-        clockHourRes: String,
-        clockMinuteRes: String,
-        clockSecondRes: String,
-        clockCenterRes: String
+        dynamicCalendar: DynamicCalendarConfig
     ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
@@ -1337,21 +586,6 @@ object ApkBuilder {
             sb.append("\n")
         }
 
-        if (clockItemDrawable.isNotEmpty() && clockTargets.isNotEmpty()) {
-            sb.append("    <!-- Reloj Dinámico -->\n")
-            for (target in clockTargets) {
-                if (target.packageName.isNotBlank() && target.activityName.isNotBlank()) {
-                    sb.append("    <item component=\"${target.toComponentInfo()}\" drawable=\"$clockItemDrawable\" />\n")
-                }
-            }
-            sb.append("    <dynamic-clock drawable=\"$clockItemDrawable\"")
-            if (clockHourRes.isNotEmpty()) sb.append(" hour=\"$clockHourRes\"")
-            if (clockMinuteRes.isNotEmpty()) sb.append(" minute=\"$clockMinuteRes\"")
-            if (clockSecondRes.isNotEmpty()) sb.append(" second=\"$clockSecondRes\"")
-            if (clockCenterRes.isNotEmpty()) sb.append(" center=\"$clockCenterRes\"")
-            sb.append(" defaultHour=\"0\" defaultMinute=\"0\" defaultSecond=\"0\" />\n\n")
-        }
-
         for (item in mappings) {
             sb.append("    <!-- ${item.appName} -->\n")
             for (target in item.targets) {
@@ -1366,8 +600,7 @@ object ApkBuilder {
 
     private fun generateDrawableXml(
         mappings: List<IconMapping>,
-        calendarDrawables: List<String>,
-        clockDrawables: List<String>
+        calendarDrawables: List<String>
     ): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
@@ -1377,12 +610,6 @@ object ApkBuilder {
             sb.append("    <category title=\"Calendario Dinámico\" />\n")
             for (calDrawable in calendarDrawables) {
                 sb.append("    <item drawable=\"$calDrawable\" />\n")
-            }
-        }
-        if (clockDrawables.isNotEmpty()) {
-            sb.append("    <category title=\"Reloj Dinámico\" />\n")
-            for (clkDrawable in clockDrawables) {
-                sb.append("    <item drawable=\"$clkDrawable\" />\n")
             }
         }
         sb.append("    <category title=\"Personalizados\" />\n")
@@ -1395,14 +622,7 @@ object ApkBuilder {
 
     private fun buildBinaryAppFilterXml(
         mappings: List<IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig,
-        clockTargets: List<ComponentTarget>,
-        clockItemDrawable: String,
-        clockBgRes: String,
-        clockHourRes: String,
-        clockMinuteRes: String,
-        clockSecondRes: String,
-        clockCenterRes: String
+        dynamicCalendar: DynamicCalendarConfig
     ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
@@ -1415,21 +635,12 @@ object ApkBuilder {
         val idxComponent = idxOf("component")
         val idxDrawable = idxOf("drawable")
         val idxPrefix = idxOf("prefix")
-        val idxHour = idxOf("hour")
-        val idxMinute = idxOf("minute")
-        val idxSecond = idxOf("second")
-        val idxCenter = idxOf("center")
-        val idxDefaultHour = idxOf("defaultHour")
-        val idxDefaultMinute = idxOf("defaultMinute")
-        val idxDefaultSecond = idxOf("defaultSecond")
 
         val idxResources = idxOf("resources")
         val idxScale = idxOf("scale")
         val idxFactorVal = idxOf("1.0")
         val idxCalendar = idxOf("calendar")
-        val idxDynamicClock = idxOf("dynamic-clock")
         val idxItem = idxOf("item")
-        val idxZero = idxOf("0")
 
         data class CalendarEntry(val compIdx: Int, val prefixIdx: Int)
         val calendarEntries = mutableListOf<CalendarEntry>()
@@ -1444,22 +655,6 @@ object ApkBuilder {
 
         data class ItemEntry(val compIdx: Int, val drawIdx: Int)
         val items = mutableListOf<ItemEntry>()
-
-        val clockItemStrIdx = if (clockItemDrawable.isNotEmpty()) idxOf(clockItemDrawable) else -1
-        val clockHourStrIdx = if (clockHourRes.isNotEmpty()) idxOf(clockHourRes) else -1
-        val clockMinuteStrIdx = if (clockMinuteRes.isNotEmpty()) idxOf(clockMinuteRes) else -1
-        val clockSecondStrIdx = if (clockSecondRes.isNotEmpty()) idxOf(clockSecondRes) else -1
-        val clockCenterStrIdx = if (clockCenterRes.isNotEmpty()) idxOf(clockCenterRes) else -1
-
-        val hasClock = clockItemStrIdx >= 0 && clockTargets.isNotEmpty()
-        if (hasClock) {
-            for (t in clockTargets) {
-                if (t.packageName.isNotBlank() && t.activityName.isNotBlank()) {
-                    items.add(ItemEntry(idxOf(t.toComponentInfo()), clockItemStrIdx))
-                }
-            }
-        }
-
         for (m in mappings) {
             val dIdx = idxOf(m.drawableName)
             for (t in m.targets) {
@@ -1470,7 +665,7 @@ object ApkBuilder {
         }
 
         val spBytes = buildStringPoolChunk(stringList)
-        val resMapBytes = buildResourceMapChunk(IntArray(11) { 0 })
+        val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0, 0, 0))
 
         val xmlBody = ByteArrayOutputStream()
         var line = 2
@@ -1487,21 +682,6 @@ object ApkBuilder {
             writeStartTag(xmlBody, line, idxItem, listOf(idxComponent to item.compIdx, idxDrawable to item.drawIdx))
             writeEndTag(xmlBody, line++, idxItem)
         }
-
-        if (hasClock) {
-            val attrs = mutableListOf(idxDrawable to clockItemStrIdx)
-            if (clockHourStrIdx >= 0) attrs.add(idxHour to clockHourStrIdx)
-            if (clockMinuteStrIdx >= 0) attrs.add(idxMinute to clockMinuteStrIdx)
-            if (clockSecondStrIdx >= 0) attrs.add(idxSecond to clockSecondStrIdx)
-            if (clockCenterStrIdx >= 0) attrs.add(idxCenter to clockCenterStrIdx)
-            attrs.add(idxDefaultHour to idxZero)
-            attrs.add(idxDefaultMinute to idxZero)
-            attrs.add(idxDefaultSecond to idxZero)
-
-            writeStartTag(xmlBody, line, idxDynamicClock, attrs)
-            writeEndTag(xmlBody, line++, idxDynamicClock)
-        }
-
         writeEndTag(xmlBody, line, idxResources)
 
         return wrapXmlDocument(spBytes, resMapBytes, xmlBody.toByteArray())
@@ -1509,8 +689,7 @@ object ApkBuilder {
 
     private fun buildBinaryDrawableXml(
         mappings: List<IconMapping>,
-        calendarDrawables: List<String>,
-        clockDrawables: List<String>
+        calendarDrawables: List<String>
     ): ByteArray {
         val stringList = mutableListOf<String>()
         val stringMap = mutableMapOf<String, Int>()
@@ -1525,12 +704,10 @@ object ApkBuilder {
         val idxResources = idxOf("resources")
         val idxCategory = idxOf("category")
         val idxCalTitleVal = idxOf("Calendario Dinámico")
-        val idxClockTitleVal = idxOf("Reloj Dinámico")
         val idxTitleVal = idxOf("Personalizados")
         val idxItem = idxOf("item")
 
         val calIndices = calendarDrawables.map { idxOf(it) }
-        val clockIndices = clockDrawables.map { idxOf(it) }
         val drawIndices = mappings.map { idxOf(it.drawableName) }
         val spBytes = buildStringPoolChunk(stringList)
         val resMapBytes = buildResourceMapChunk(intArrayOf(0, 0))
@@ -1544,15 +721,6 @@ object ApkBuilder {
             writeEndTag(xmlBody, line++, idxCategory)
             for (cIdx in calIndices) {
                 writeStartTag(xmlBody, line, idxItem, listOf(idxDrawable to cIdx))
-                writeEndTag(xmlBody, line++, idxItem)
-            }
-        }
-
-        if (clockIndices.isNotEmpty()) {
-            writeStartTag(xmlBody, line, idxCategory, listOf(idxTitle to idxClockTitleVal))
-            writeEndTag(xmlBody, line++, idxCategory)
-            for (clkIdx in clockIndices) {
-                writeStartTag(xmlBody, line, idxItem, listOf(idxDrawable to clkIdx))
                 writeEndTag(xmlBody, line++, idxItem)
             }
         }
