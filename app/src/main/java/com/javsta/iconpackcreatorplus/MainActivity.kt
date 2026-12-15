@@ -22,12 +22,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,18 +61,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 enum class AppThemeMode(val label: String) {
     AUTO("Automático"),
@@ -162,6 +172,117 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+fun FastGridScrollbar(
+    gridState: LazyGridState,
+    totalItemsCount: Int,
+    columnsCount: Int = 4,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var trackHeightPx by remember { mutableIntStateOf(0) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    val totalRows = remember(totalItemsCount, columnsCount) {
+        if (totalItemsCount <= 0) 0 else (totalItemsCount + columnsCount - 1) / columnsCount
+    }
+
+    val visibleRowsCount by remember {
+        derivedStateOf {
+            val visibleItems = gridState.layoutInfo.visibleItemsInfo.size
+            if (visibleItems <= 0) 1 else ((visibleItems + columnsCount - 1) / columnsCount).coerceAtLeast(1)
+        }
+    }
+
+    if (totalRows <= visibleRowsCount) return
+
+    val currentScrollFraction by remember {
+        derivedStateOf {
+            val maxFirstRow = (totalRows - visibleRowsCount).coerceAtLeast(1)
+            val currentRow = gridState.firstVisibleItemIndex / columnsCount
+            (currentRow.toFloat() / maxFirstRow.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    val activeFraction = if (isDragging) dragFraction else currentScrollFraction
+    val thumbHeightDp = 48.dp
+    val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+
+    fun scrollToFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        dragFraction = clamped
+        val maxIndex = (totalItemsCount - 1).coerceAtLeast(0)
+        val targetIndex = (clamped * maxIndex).roundToInt().coerceIn(0, maxIndex)
+        scope.launch {
+            gridState.scrollToItem(targetIndex)
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier
+            .width(20.dp)
+            .fillMaxHeight()
+            .padding(top = 4.dp, bottom = 84.dp)
+            .onSizeChanged { trackHeightPx = it.height }
+            .pointerInput(totalItemsCount) {
+                detectTapGestures { offset ->
+                    val available = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                    val fraction = ((offset.y - thumbHeightPx / 2f) / available).coerceIn(0f, 1f)
+                    scrollToFraction(fraction)
+                }
+            }
+            .pointerInput(totalItemsCount) {
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        val available = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                        val fraction = ((offset.y - thumbHeightPx / 2f) / available).coerceIn(0f, 1f)
+                        scrollToFraction(fraction)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        val available = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                        val fraction = ((change.position.y - thumbHeightPx / 2f) / available).coerceIn(0f, 1f)
+                        scrollToFraction(fraction)
+                    }
+                )
+            }
+    ) {
+        // Riel sutil de fondo
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f))
+        )
+
+        // Indicador arrastrable
+        val maxOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
+        val thumbOffsetY = (activeFraction * maxOffsetPx).roundToInt()
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(0, thumbOffsetY) }
+                .width(if (isDragging) 8.dp else 6.dp)
+                .height(thumbHeightDp)
+                .clip(CircleShape)
+                .background(
+                    if (isDragging) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                    }
+                )
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IconPackCreatorPlusApp(
@@ -192,6 +313,7 @@ fun IconPackCreatorPlusApp(
     var editingCalendar by remember { mutableStateOf(false) }
     var isBuilding by remember { mutableStateOf(false) }
     var generatedApkSuccessName by remember { mutableStateOf<String?>(null) }
+    val appsGridState = rememberLazyGridState()
 
     val mappings = remember {
         mutableStateMapOf<String, IconMapping>().apply {
@@ -759,23 +881,21 @@ fun IconPackCreatorPlusApp(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = screenBg
                 ),
-                title = { Text("Icon Pack Plus") },
+                title = {
+                    Text(
+                        text = "Icon Pack Plus",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 actions = {
                     IconButton(onClick = { editingCalendar = true }) {
-                        BadgedBox(
-                            badge = {
-                                if (dynamicCalendar.dayUris.isNotEmpty()) {
-                                    Badge {
-                                        Text("${dynamicCalendar.dayUris.size}")
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarMonth,
-                                contentDescription = "Configurar calendario dinámico"
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Configurar calendario dinámico"
+                        )
                     }
                     IconButton(onClick = { showApkBottomSheet = true }) {
                         Icon(
@@ -823,9 +943,13 @@ fun IconPackCreatorPlusApp(
                                 }
                             }
                         },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
-                        Text(if (isBuilding) "Creando..." else "Crear APK")
+                        Text(
+                            text = if (isBuilding) "Creando..." else "Crear APK",
+                            maxLines = 1
+                        )
                     }
                 }
             )
@@ -858,11 +982,13 @@ fun IconPackCreatorPlusApp(
                 .fillMaxSize()
                 .background(screenBg)
                 .padding(padding)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -928,7 +1054,9 @@ fun IconPackCreatorPlusApp(
                     unfocusedIndicatorColor = Color.Transparent,
                     disabledIndicatorColor = Color.Transparent
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp)
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -938,63 +1066,74 @@ fun IconPackCreatorPlusApp(
                 it.defaultPackageName.contains(searchQuery, ignoreCase = true)
             }
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 80.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(filtered, key = { it.id }) { app ->
-                    val mapping = mappings[app.id]
-                    val iconUri = mapping?.imageUri
+            Row(modifier = Modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    state = appsGridState,
+                    columns = GridCells.Fixed(4),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 80.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    items(filtered, key = { it.id }) { app ->
+                        val mapping = mappings[app.id]
+                        val iconUri = mapping?.imageUri
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { editingApp = app }
-                            .padding(4.dp)
-                    ) {
-                        if (iconUri != null) {
-                            AsyncImage(
-                                model = iconUri,
-                                contentDescription = app.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(58.dp)
-                            )
-                        } else {
-                            Surface(
-                                modifier = Modifier.size(58.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                color = cardSurfaceBg,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { editingApp = app }
+                                .padding(4.dp)
+                        ) {
+                            if (iconUri != null) {
+                                AsyncImage(
+                                    model = iconUri,
+                                    contentDescription = app.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(58.dp)
                                 )
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(cardSurfaceBg)
-                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(58.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = cardSurfaceBg,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(cardSurfaceBg)
+                                    )
+                                }
                             }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Text(
+                                text = app.name,
+                                color = if (isDarkTheme) Color(0xFFF4F5F7) else Color(0xFF14151A),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Text(
-                            text = app.name,
-                            color = if (isDarkTheme) Color(0xFFF4F5F7) else Color(0xFF14151A),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
+
+                FastGridScrollbar(
+                    gridState = appsGridState,
+                    totalItemsCount = filtered.size,
+                    columnsCount = 4
+                )
             }
         }
     }
@@ -1380,7 +1519,6 @@ fun DynamicCalendarEditorScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Cuadrícula fija de 31 días (7 columnas x 5 filas)
             val days = (1..31).toList()
             days.chunked(7).forEach { weekRow ->
                 Row(
@@ -1863,7 +2001,6 @@ fun AppIconEditorScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Recuadro de la imagen
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1916,7 +2053,6 @@ fun AppIconEditorScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 2. Botón seleccionar desde explorador de archivos
             OutlinedButton(
                 onClick = { fileExplorerPicker.launch(arrayOf("image/png", "image/*")) },
                 modifier = Modifier.fillMaxWidth()
@@ -1930,7 +2066,6 @@ fun AppIconEditorScreen(
                 Text("Seleccionar desde explorador de archivos")
             }
 
-            // 3. Campo nombre personalizado del icono de la app
             if (appInfo.isCustom) {
                 Spacer(modifier = Modifier.height(14.dp))
 
