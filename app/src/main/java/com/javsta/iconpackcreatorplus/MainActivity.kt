@@ -41,14 +41,12 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -56,7 +54,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -184,7 +181,6 @@ fun IconPackCreatorPlusApp(
     var generatedVersionName by remember { mutableStateOf(savedProject.versionName) }
     var packLauncherIconUri by remember { mutableStateOf(savedProject.packLauncherIconUri) }
     var dynamicCalendar by remember { mutableStateOf(savedProject.dynamicCalendar) }
-    var dynamicClock by remember { mutableStateOf(savedProject.dynamicClock) }
 
     var showApkBottomSheet by remember { mutableStateOf(false) }
     var showDeleteProjectConfirm by remember { mutableStateOf(false) }
@@ -194,7 +190,6 @@ fun IconPackCreatorPlusApp(
     var searchQuery by remember { mutableStateOf("") }
     var editingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var editingCalendar by remember { mutableStateOf(false) }
-    var editingClock by remember { mutableStateOf(false) }
     var isBuilding by remember { mutableStateOf(false) }
     var generatedApkSuccessName by remember { mutableStateOf<String?>(null) }
 
@@ -214,8 +209,7 @@ fun IconPackCreatorPlusApp(
             versionName = generatedVersionName.ifBlank { "1.0" },
             packLauncherIconUri = packLauncherIconUri,
             mappings = mappings.toMap(),
-            dynamicCalendar = dynamicCalendar,
-            dynamicClock = dynamicClock
+            dynamicCalendar = dynamicCalendar
         )
     }
 
@@ -265,7 +259,6 @@ fun IconPackCreatorPlusApp(
                     generatedVersionName = restored.versionName
                     packLauncherIconUri = restored.packLauncherIconUri
                     dynamicCalendar = restored.dynamicCalendar
-                    dynamicClock = restored.dynamicClock
                     mappings.clear()
                     mappings.putAll(restored.mappings)
                     searchQuery = ""
@@ -335,21 +328,6 @@ fun IconPackCreatorPlusApp(
         return
     }
 
-    if (editingClock) {
-        DynamicClockEditorScreen(
-            installedApps = installedApps,
-            initialClock = dynamicClock,
-            onSaveClock = { updatedClock ->
-                dynamicClock = updatedClock
-                persistAll()
-            },
-            onClose = {
-                editingClock = false
-            }
-        )
-        return
-    }
-
     val currentEditing = editingApp
     if (currentEditing != null) {
         val existing = mappings[currentEditing.id] ?: IconMapping(
@@ -413,10 +391,8 @@ fun IconPackCreatorPlusApp(
     }
 
     val calendarReady = dynamicCalendar.dayUris.isNotEmpty() && dynamicCalendar.targets.isNotEmpty()
-    val clockReady = dynamicClock.backgroundUri != null && dynamicClock.targets.isNotEmpty()
     val readyCount = mappings.values.count { it.imageUri != null && it.targets.isNotEmpty() } +
-        (if (calendarReady) 1 else 0) +
-        (if (clockReady) 1 else 0)
+        if (calendarReady) 1 else 0
 
     val successName = generatedApkSuccessName
     if (successName != null) {
@@ -461,7 +437,7 @@ fun IconPackCreatorPlusApp(
                 Text("¿Borrar proyecto actual?")
             },
             text = {
-                Text("Se eliminarán todos los iconos asignados, los iconos personalizados, el calendario dinámico, el reloj dinámico y la configuración guardada del proyecto.")
+                Text("Se eliminarán todos los iconos asignados, los iconos personalizados, el calendario dinámico y la configuración guardada del proyecto.")
             },
             confirmButton = {
                 Button(
@@ -473,7 +449,6 @@ fun IconPackCreatorPlusApp(
                         ProjectStorage.clearProject(context)
                         mappings.clear()
                         dynamicCalendar = DynamicCalendarConfig()
-                        dynamicClock = DynamicClockConfig()
                         packName = "Mi Paquete Plus"
                         generatedPackageName = "com.javsta.mipaqueteplus"
                         generatedActivityName = ".MainActivity"
@@ -787,16 +762,20 @@ fun IconPackCreatorPlusApp(
                 title = { Text("Icon Pack Plus") },
                 actions = {
                     IconButton(onClick = { editingCalendar = true }) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = "Configurar calendario dinámico"
-                        )
-                    }
-                    IconButton(onClick = { editingClock = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
-                            contentDescription = "Configurar reloj dinámico"
-                        )
+                        BadgedBox(
+                            badge = {
+                                if (dynamicCalendar.dayUris.isNotEmpty()) {
+                                    Badge {
+                                        Text("${dynamicCalendar.dayUris.size}")
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = "Configurar calendario dinámico"
+                            )
+                        }
                     }
                     IconButton(onClick = { showApkBottomSheet = true }) {
                         Icon(
@@ -823,8 +802,7 @@ fun IconPackCreatorPlusApp(
                                                 versionName = generatedVersionName.ifBlank { "1.0" },
                                                 packLauncherIconUri = packLauncherIconUri,
                                                 mappings = mappings.values.toList(),
-                                                dynamicCalendar = dynamicCalendar,
-                                                dynamicClock = dynamicClock
+                                                dynamicCalendar = dynamicCalendar
                                             )
                                         }
                                         Toast.makeText(
@@ -1402,6 +1380,7 @@ fun DynamicCalendarEditorScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            // Cuadrícula fija de 31 días (7 columnas x 5 filas)
             val days = (1..31).toList()
             days.chunked(7).forEach { weekRow ->
                 Row(
@@ -1547,632 +1526,6 @@ fun DynamicCalendarEditorScreen(
                             onClick = {
                                 targets.removeAt(index)
                                 persistCalendar()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Eliminar componente",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    if (index < targets.lastIndex) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun DynamicClockEditorScreen(
-    installedApps: List<InstalledAppInfo>,
-    initialClock: DynamicClockConfig,
-    onSaveClock: (DynamicClockConfig) -> Unit,
-    onClose: () -> Unit
-) {
-    BackHandler { onClose() }
-
-    val context = LocalContext.current
-    var backgroundUri by remember { mutableStateOf(initialClock.backgroundUri) }
-    var hourUri by remember { mutableStateOf(initialClock.hourUri) }
-    var minuteUri by remember { mutableStateOf(initialClock.minuteUri) }
-    var secondUri by remember { mutableStateOf(initialClock.secondUri) }
-    var centerUri by remember { mutableStateOf(initialClock.centerUri) }
-
-    val defaultClockTargets = remember(installedApps) {
-        val detected = installedApps
-            .filter {
-                it.defaultPackageName.contains("deskclock", ignoreCase = true) ||
-                it.defaultPackageName.contains("clock", ignoreCase = true) ||
-                it.name.contains("reloj", ignoreCase = true) ||
-                it.name.contains("clock", ignoreCase = true)
-            }
-            .map { ComponentTarget(it.defaultPackageName, it.defaultActivityName) }
-
-        if (detected.isNotEmpty()) {
-            detected
-        } else {
-            listOf(
-                ComponentTarget(
-                    packageName = "com.google.android.deskclock",
-                    activityName = "com.android.deskclock.DeskClock"
-                )
-            )
-        }
-    }
-
-    val targets = remember {
-        mutableStateListOf<ComponentTarget>().apply {
-            if (initialClock.targets.isNotEmpty()) {
-                addAll(initialClock.targets)
-            } else {
-                addAll(defaultClockTargets)
-            }
-        }
-    }
-
-    var activeLayer by remember { mutableStateOf<String?>(null) }
-    var editingTargetIndex by remember { mutableStateOf<Int?>(null) }
-    var draftPackageName by remember { mutableStateOf("") }
-    var draftActivityName by remember { mutableStateOf("") }
-    var showInstalledAppPicker by remember { mutableStateOf(false) }
-    var appPickerSearch by remember { mutableStateOf("") }
-    val targetSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    fun persistClock(
-        bg: Uri? = backgroundUri,
-        hr: Uri? = hourUri,
-        min: Uri? = minuteUri,
-        sec: Uri? = secondUri,
-        ctr: Uri? = centerUri
-    ) {
-        val validTargets = targets.filter {
-            it.packageName.isNotBlank() && it.activityName.isNotBlank()
-        }
-        onSaveClock(
-            DynamicClockConfig(
-                backgroundUri = bg,
-                hourUri = hr,
-                minuteUri = min,
-                secondUri = sec,
-                centerUri = ctr,
-                targets = validTargets
-            )
-        )
-    }
-
-    val layerPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        val layer = activeLayer
-        if (uri != null && layer != null) {
-            val saved = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_clock_$layer")
-            when (layer) {
-                "bg" -> {
-                    backgroundUri = saved
-                    persistClock(bg = saved)
-                }
-                "hour" -> {
-                    hourUri = saved
-                    persistClock(hr = saved)
-                }
-                "minute" -> {
-                    minuteUri = saved
-                    persistClock(min = saved)
-                }
-                "second" -> {
-                    secondUri = saved
-                    persistClock(sec = saved)
-                }
-                "center" -> {
-                    centerUri = saved
-                    persistClock(ctr = saved)
-                }
-            }
-        }
-        activeLayer = null
-    }
-
-    if (showInstalledAppPicker) {
-        val filteredApps = installedApps.filter {
-            it.name.contains(appPickerSearch, ignoreCase = true) ||
-            it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
-            it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
-        }
-
-        AlertDialog(
-            onDismissRequest = { showInstalledAppPicker = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.84f),
-            title = {
-                Text(
-                    text = "Seleccionar aplicación instalada",
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            text = {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    OutlinedTextField(
-                        value = appPickerSearch,
-                        onValueChange = { appPickerSearch = it },
-                        placeholder = { Text("Buscar app o paquete...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        items(filteredApps, key = { it.id }) { app ->
-                            val appIconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.id) {
-                                value = withContext(Dispatchers.IO) {
-                                    try {
-                                        val drawable = context.packageManager.getApplicationIcon(app.defaultPackageName)
-                                        drawableToImageBitmap(drawable, 96)
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        draftPackageName = app.defaultPackageName
-                                        draftActivityName = app.defaultActivityName
-                                        showInstalledAppPicker = false
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp)
-                            ) {
-                                val bmp = appIconBitmap
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = app.name,
-                                        modifier = Modifier.size(38.dp)
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = app.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${app.defaultPackageName} / ${app.defaultActivityName}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInstalledAppPicker = false }) {
-                    Text("Cancelar")
-                }
-            }
-        )
-    }
-
-    val activeSheetIndex = editingTargetIndex
-    if (activeSheetIndex != null) {
-        ModalBottomSheet(
-            onDismissRequest = { editingTargetIndex = null },
-            sheetState = targetSheetState
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
-            ) {
-                Text(
-                    text = if (activeSheetIndex == -1) "Agregar componente de reloj" else "Editar componente",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                FilledTonalButton(
-                    onClick = {
-                        appPickerSearch = ""
-                        showInstalledAppPicker = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Seleccionar de apps instaladas")
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = draftPackageName,
-                    onValueChange = { draftPackageName = it },
-                    label = { Text("Package Name") },
-                    placeholder = { Text("com.google.android.deskclock") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = draftActivityName,
-                    onValueChange = { draftActivityName = it },
-                    label = { Text("Activity Name") },
-                    placeholder = { Text("com.android.deskclock.DeskClock") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = {
-                        val cleanPkg = draftPackageName.trim()
-                        val cleanAct = draftActivityName.trim()
-                        if (cleanPkg.isNotEmpty() && cleanAct.isNotEmpty()) {
-                            if (activeSheetIndex == -1) {
-                                targets.add(ComponentTarget(cleanPkg, cleanAct))
-                            } else if (activeSheetIndex in targets.indices) {
-                                targets[activeSheetIndex] = ComponentTarget(cleanPkg, cleanAct)
-                            }
-                            persistClock()
-                            editingTargetIndex = null
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (activeSheetIndex == -1) "Agregar" else "Guardar cambios")
-                }
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Reloj dinámico",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                    }
-                },
-                actions = {
-                    if (backgroundUri != null || hourUri != null || minuteUri != null || secondUri != null || centerUri != null) {
-                        IconButton(
-                            onClick = {
-                                backgroundUri = null
-                                hourUri = null
-                                minuteUri = null
-                                secondUri = null
-                                centerUri = null
-                                persistClock(bg = null, hr = null, min = null, sec = null, ctr = null)
-                                Toast.makeText(context, "Capas del reloj limpiadas", Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Limpiar reloj",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(110.dp)
-                    ) {
-                        if (backgroundUri != null) {
-                            AsyncImage(
-                                model = backgroundUri,
-                                contentDescription = "Esfera",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                                modifier = Modifier.size(48.dp)
-                            )
-                        }
-                        if (hourUri != null) {
-                            AsyncImage(
-                                model = hourUri,
-                                contentDescription = "Hora",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .rotate(305f)
-                            )
-                        }
-                        if (minuteUri != null) {
-                            AsyncImage(
-                                model = minuteUri,
-                                contentDescription = "Minuto",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .rotate(60f)
-                            )
-                        }
-                        if (secondUri != null) {
-                            AsyncImage(
-                                model = secondUri,
-                                contentDescription = "Segundo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .rotate(180f)
-                            )
-                        }
-                        if (centerUri != null) {
-                            AsyncImage(
-                                model = centerUri,
-                                contentDescription = "Centro",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Vista previa (10:10). Dibuja las manecillas apuntando a las 12:00.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            val layers = listOf(
-                Triple("bg", "1. Fondo / Esfera del reloj (Obligatorio)", backgroundUri),
-                Triple("hour", "2. Manecilla de hora", hourUri),
-                Triple("minute", "3. Manecilla de minuto", minuteUri),
-                Triple("second", "4. Manecilla de segundo (Opcional)", secondUri),
-                Triple("center", "5. Centro del reloj (Opcional)", centerUri)
-            )
-
-            layers.forEach { (key, title, uri) ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (uri != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            activeLayer = key
-                            layerPicker.launch(arrayOf("image/png", "image/*"))
-                        }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        if (uri != null) {
-                            AsyncImage(
-                                model = uri,
-                                contentDescription = title,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(44.dp)
-                            )
-                        } else {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddPhotoAlternate,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = if (uri != null) "PNG cargado · Toca para cambiar" else "Toca para elegir PNG",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        if (uri != null) {
-                            IconButton(
-                                onClick = {
-                                    when (key) {
-                                        "bg" -> {
-                                            backgroundUri = null
-                                            persistClock(bg = null)
-                                        }
-                                        "hour" -> {
-                                            hourUri = null
-                                            persistClock(hr = null)
-                                        }
-                                        "minute" -> {
-                                            minuteUri = null
-                                            persistClock(min = null)
-                                        }
-                                        "second" -> {
-                                            secondUri = null
-                                            persistClock(sec = null)
-                                        }
-                                        "center" -> {
-                                            centerUri = null
-                                            persistClock(ctr = null)
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Quitar capa",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    "Apps de reloj asociadas",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                FilledTonalButton(
-                    onClick = {
-                        draftPackageName = "com.google.android.deskclock"
-                        draftActivityName = ""
-                        editingTargetIndex = -1
-                    }
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Agregar")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            targets.forEachIndexed { index, target ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Package Name / Activity Name",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "${target.packageName} / ${target.activityName}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                draftPackageName = target.packageName
-                                draftActivityName = target.activityName
-                                editingTargetIndex = index
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Editar componente",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                targets.removeAt(index)
-                                persistClock()
                             }
                         ) {
                             Icon(
@@ -2510,6 +1863,7 @@ fun AppIconEditorScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // 1. Recuadro de la imagen
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2562,6 +1916,7 @@ fun AppIconEditorScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // 2. Botón seleccionar desde explorador de archivos
             OutlinedButton(
                 onClick = { fileExplorerPicker.launch(arrayOf("image/png", "image/*")) },
                 modifier = Modifier.fillMaxWidth()
@@ -2575,6 +1930,7 @@ fun AppIconEditorScreen(
                 Text("Seleccionar desde explorador de archivos")
             }
 
+            // 3. Campo nombre personalizado del icono de la app
             if (appInfo.isCustom) {
                 Spacer(modifier = Modifier.height(14.dp))
 
