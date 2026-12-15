@@ -18,8 +18,7 @@ data class SavedProjectConfig(
     val versionName: String,
     val packLauncherIconUri: Uri?,
     val mappings: Map<String, IconMapping>,
-    val dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig(),
-    val dynamicClock: DynamicClockConfig = DynamicClockConfig()
+    val dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
 )
 
 object ProjectStorage {
@@ -150,40 +149,8 @@ object ProjectStorage {
                     put("targets", calendarTargetsArray)
                 }
 
-                // Exportar Reloj Dinámico (5 capas)
-                fun packClockLayer(uri: Uri?, tag: String): String {
-                    val file = File(uri?.path ?: return "")
-                    if (!file.exists()) return ""
-                    val entryName = "icons/clock_${tag}_${file.name}"
-                    if (addedEntries.add(entryName)) {
-                        zos.putNextEntry(ZipEntry(entryName))
-                        file.inputStream().use { it.copyTo(zos) }
-                        zos.closeEntry()
-                    }
-                    return entryName
-                }
-
-                val clockTargetsArray = JSONArray()
-                for (t in current.dynamicClock.targets) {
-                    clockTargetsArray.put(
-                        JSONObject().apply {
-                            put("packageName", t.packageName)
-                            put("activityName", t.activityName)
-                        }
-                    )
-                }
-
-                val clockJson = JSONObject().apply {
-                    put("zipBgPath", packClockLayer(current.dynamicClock.backgroundUri, "bg"))
-                    put("zipHourPath", packClockLayer(current.dynamicClock.hourUri, "hour"))
-                    put("zipMinutePath", packClockLayer(current.dynamicClock.minuteUri, "minute"))
-                    put("zipSecondPath", packClockLayer(current.dynamicClock.secondUri, "second"))
-                    put("zipCenterPath", packClockLayer(current.dynamicClock.centerUri, "center"))
-                    put("targets", clockTargetsArray)
-                }
-
                 val backupJson = JSONObject().apply {
-                    put("backupVersion", 4)
+                    put("backupVersion", 2)
                     put("packName", current.packName)
                     put("generatedPackageName", current.generatedPackageName)
                     put("generatedActivityName", current.generatedActivityName)
@@ -192,7 +159,6 @@ object ProjectStorage {
                     put("zipLauncherIconPath", launcherEntryName)
                     put("mappings", mappingsArray)
                     put("dynamicCalendar", calendarJson)
-                    put("dynamicClock", clockJson)
                 }
 
                 zos.putNextEntry(ZipEntry(STATE_FILE))
@@ -339,43 +305,6 @@ object ProjectStorage {
                 DynamicCalendarConfig()
             }
 
-            // Restaurar Reloj Dinámico (5 capas)
-            val clockObj = root.optJSONObject("dynamicClock")
-            val restoredClock = if (clockObj != null) {
-                fun unpackClockLayer(jsonKey: String, prefixName: String): Uri? {
-                    val zipPath = clockObj.optString(jsonKey, "")
-                    if (zipPath.isEmpty()) return null
-                    val extracted = File(tempDir, zipPath)
-                    if (!extracted.exists()) return null
-                    val dest = File(iconsDir, "${prefixName}_${System.currentTimeMillis()}.png")
-                    extracted.copyTo(dest, overwrite = true)
-                    return Uri.fromFile(dest)
-                }
-
-                val clockTargets = mutableListOf<ComponentTarget>()
-                val clockTargetsArr = clockObj.optJSONArray("targets") ?: JSONArray()
-                for (j in 0 until clockTargetsArr.length()) {
-                    val tObj = clockTargetsArr.getJSONObject(j)
-                    clockTargets.add(
-                        ComponentTarget(
-                            packageName = tObj.getString("packageName"),
-                            activityName = tObj.getString("activityName")
-                        )
-                    )
-                }
-
-                DynamicClockConfig(
-                    backgroundUri = unpackClockLayer("zipBgPath", "ic_clock_bg"),
-                    hourUri = unpackClockLayer("zipHourPath", "ic_clock_hour"),
-                    minuteUri = unpackClockLayer("zipMinutePath", "ic_clock_minute"),
-                    secondUri = unpackClockLayer("zipSecondPath", "ic_clock_second"),
-                    centerUri = unpackClockLayer("zipCenterPath", "ic_clock_center"),
-                    targets = clockTargets
-                )
-            } else {
-                DynamicClockConfig()
-            }
-
             saveProject(
                 context = context,
                 packName = packName,
@@ -385,8 +314,7 @@ object ProjectStorage {
                 versionName = verName,
                 packLauncherIconUri = restoredPackLauncherUri,
                 mappings = restoredMappings,
-                dynamicCalendar = restoredCalendar,
-                dynamicClock = restoredClock
+                dynamicCalendar = restoredCalendar
             )
 
             return loadProject(context)
@@ -404,8 +332,7 @@ object ProjectStorage {
         versionName: String,
         packLauncherIconUri: Uri?,
         mappings: Map<String, IconMapping>,
-        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig(),
-        dynamicClock: DynamicClockConfig = DynamicClockConfig()
+        dynamicCalendar: DynamicCalendarConfig = DynamicCalendarConfig()
     ) {
         val root = JSONObject().apply {
             put("packName", packName)
@@ -461,27 +388,6 @@ object ProjectStorage {
                     put("targets", calTargetsArray)
                 }
             )
-
-            val clockTargetsArray = JSONArray()
-            for (t in dynamicClock.targets) {
-                clockTargetsArray.put(
-                    JSONObject().apply {
-                        put("packageName", t.packageName)
-                        put("activityName", t.activityName)
-                    }
-                )
-            }
-            put(
-                "dynamicClock",
-                JSONObject().apply {
-                    put("backgroundUri", dynamicClock.backgroundUri?.toString() ?: "")
-                    put("hourUri", dynamicClock.hourUri?.toString() ?: "")
-                    put("minuteUri", dynamicClock.minuteUri?.toString() ?: "")
-                    put("secondUri", dynamicClock.secondUri?.toString() ?: "")
-                    put("centerUri", dynamicClock.centerUri?.toString() ?: "")
-                    put("targets", clockTargetsArray)
-                }
-            )
         }
 
         File(context.filesDir, STATE_FILE).writeText(root.toString(), Charsets.UTF_8)
@@ -498,8 +404,7 @@ object ProjectStorage {
                 versionName = "1.0",
                 packLauncherIconUri = null,
                 mappings = emptyMap(),
-                dynamicCalendar = DynamicCalendarConfig(),
-                dynamicClock = DynamicClockConfig()
+                dynamicCalendar = DynamicCalendarConfig()
             )
         }
 
@@ -597,39 +502,6 @@ object ProjectStorage {
                 DynamicCalendarConfig()
             }
 
-            val clockObj = root.optJSONObject("dynamicClock")
-            val loadedClock = if (clockObj != null) {
-                fun parseFileUri(key: String): Uri? {
-                    val str = clockObj.optString(key, "")
-                    if (str.isEmpty()) return null
-                    val uri = Uri.parse(str)
-                    return if (uri.scheme == "file" && File(uri.path ?: "").exists()) uri else null
-                }
-
-                val clockTargets = mutableListOf<ComponentTarget>()
-                val clockTargetsArr = clockObj.optJSONArray("targets") ?: JSONArray()
-                for (j in 0 until clockTargetsArr.length()) {
-                    val tObj = clockTargetsArr.getJSONObject(j)
-                    clockTargets.add(
-                        ComponentTarget(
-                            packageName = tObj.getString("packageName"),
-                            activityName = tObj.getString("activityName")
-                        )
-                    )
-                }
-
-                DynamicClockConfig(
-                    backgroundUri = parseFileUri("backgroundUri"),
-                    hourUri = parseFileUri("hourUri"),
-                    minuteUri = parseFileUri("minuteUri"),
-                    secondUri = parseFileUri("secondUri"),
-                    centerUri = parseFileUri("centerUri"),
-                    targets = clockTargets
-                )
-            } else {
-                DynamicClockConfig()
-            }
-
             SavedProjectConfig(
                 packName = packName,
                 generatedPackageName = genPkg,
@@ -638,8 +510,7 @@ object ProjectStorage {
                 versionName = verName,
                 packLauncherIconUri = parsedPackIconUri,
                 mappings = loadedMappings,
-                dynamicCalendar = loadedCalendar,
-                dynamicClock = loadedClock
+                dynamicCalendar = loadedCalendar
             )
         } catch (e: Exception) {
             SavedProjectConfig(
@@ -650,8 +521,7 @@ object ProjectStorage {
                 versionName = "1.0",
                 packLauncherIconUri = null,
                 mappings = emptyMap(),
-                dynamicCalendar = DynamicCalendarConfig(),
-                dynamicClock = DynamicClockConfig()
+                dynamicCalendar = DynamicCalendarConfig()
             )
         }
     }
