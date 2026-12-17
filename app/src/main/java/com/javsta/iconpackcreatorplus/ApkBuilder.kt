@@ -19,9 +19,13 @@ import java.io.FileOutputStream
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -56,6 +60,9 @@ data class DynamicCalendarConfig(
 )
 
 object ApkBuilder {
+
+    private const val KEY_FILE = "signing_key.pk8"
+    private const val CERT_FILE = "signing_cert.der"
 
     fun buildAndSignIconPackApk(
         context: Context,
@@ -124,7 +131,7 @@ object ApkBuilder {
             }
         }
 
-        // 3. Parchear AndroidManifest.xml binario (cadenas + versionCode + versionName)
+        // 3. Parchear AndroidManifest.xml binario
         templateEntries["AndroidManifest.xml"]?.let { manifestBytes ->
             val withStrings = patchBinaryManifestStrings(
                 manifestBytes,
@@ -140,7 +147,7 @@ object ApkBuilder {
             )
         }
 
-        // 4. Registrar dinámicamente TODOS los iconos reales (normales + calendario 1..31) y el nombre del paquete en resources.arsc
+        // 4. Registrar iconos normales y calendario 1..31 en resources.arsc
         val iconAssetPaths = linkedMapOf<String, String>()
         for (item in activeMappings) {
             iconAssetPaths[item.drawableName] = "res/drawable-nodpi/${item.drawableName}.png"
@@ -187,7 +194,7 @@ object ApkBuilder {
             templateEntries["res/drawable-nodpi/${item.drawableName}.png"] = pngBytes
         }
 
-        // 7. Empaquetar APK sin firmar (resources.arsc, classes.dex y .png STORED sin compresión)
+        // 7. Empaquetar APK sin firmar (STORED sin compresión para arsc, dex y png)
         ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
             for ((name, data) in templateEntries) {
                 val entry = ZipEntry(name)
@@ -204,8 +211,8 @@ object ApkBuilder {
             }
         }
 
-        // 8. Firmar con Google apksig (v1 + v2 + v3)
-        val signerConfig = createSelfSignedSignerConfig()
+        // 8. Firmar con llave persistente (v1 + v2 + v3)
+        val signerConfig = getOrCreateSignerConfig(context)
         val signer = ApkSigner.Builder(listOf(signerConfig))
             .setInputApk(unsignedApk)
             .setOutputApk(signedCacheApk)
@@ -221,6 +228,49 @@ object ApkBuilder {
         unsignedApk.delete()
         signedCacheApk.delete()
         return outputFileName
+    }
+
+    private fun getOrCreateSignerConfig(context: Context): ApkSigner.SignerConfig {
+        val keyFile = File(context.filesDir, KEY_FILE)
+        val certFile = File(context.filesDir, CERT_FILE)
+
+        if (keyFile.exists() && certFile.exists()) {
+            try {
+                val keySpec = PKCS8EncodedKeySpec(keyFile.readBytes())
+                val privateKey: PrivateKey = KeyFactory.getInstance("RSA").generatePrivate(keySpec)
+                val cert = certFile.inputStream().use { input ->
+                    CertificateFactory.getInstance("X.509").generateCertificate(input) as X509Certificate
+                }
+                return ApkSigner.SignerConfig.Builder("javsta_key", privateKey, listOf(cert)).build()
+            } catch (_: Exception) {
+                keyFile.delete()
+                certFile.delete()
+            }
+        }
+
+        val keyGen = KeyPairGenerator.getInstance("RSA")
+        keyGen.initialize(2048, SecureRandom())
+        val keyPair = keyGen.generateKeyPair()
+
+        val owner = X500Name("CN=Icon Pack Creator Plus, O=Javsta, C=MX")
+        val now = System.currentTimeMillis()
+        val notBefore = Date(now - 24L * 60 * 60 * 1000)
+        val notAfter = Date(now + 25L * 365 * 24 * 60 * 60 * 1000)
+        val serial = BigInteger(64, SecureRandom())
+
+        val certBuilder = JcaX509v3CertificateBuilder(
+            owner, serial, notBefore, notAfter, owner, keyPair.public
+        )
+        val contentSigner = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
+        val cert: X509Certificate = JcaX509CertificateConverter().getCertificate(certBuilder.build(contentSigner))
+
+        try {
+            keyFile.writeBytes(keyPair.private.encoded)
+            certFile.writeBytes(cert.encoded)
+        } catch (_: Exception) {
+        }
+
+        return ApkSigner.SignerConfig.Builder("javsta_key", keyPair.private, listOf(cert)).build()
     }
 
     private fun patchBinaryManifestVersion(
@@ -537,7 +587,20 @@ object ApkBuilder {
 
     private fun decodeToStandardPngBytes(context: Context, uri: Uri, targetSize: Int): ByteArray? {
         return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+
+            var inSampleSize = 1
+            while (boundsOpts.outWidth / inSampleSize > targetSize * 2 ||
+                boundsOpts.outHeight / inSampleSize > targetSize * 2
+            ) {
+                inSampleSize *= 2
+            }
+
             val opts = BitmapFactory.Options().apply {
+                this.inSampleSize = inSampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val original = context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -929,26 +992,6 @@ object ApkBuilder {
             out.write(((len shr 8) and 0x7F) or 0x80)
         }
         out.write(len and 0xFF)
-    }
-
-    private fun createSelfSignedSignerConfig(): ApkSigner.SignerConfig {
-        val keyGen = KeyPairGenerator.getInstance("RSA")
-        keyGen.initialize(2048, SecureRandom())
-        val keyPair = keyGen.generateKeyPair()
-
-        val owner = X500Name("CN=Icon Pack Creator Plus, O=Javsta, C=MX")
-        val now = System.currentTimeMillis()
-        val notBefore = Date(now - 24L * 60 * 60 * 1000)
-        val notAfter = Date(now + 25L * 365 * 24 * 60 * 60 * 1000)
-        val serial = BigInteger(64, SecureRandom())
-
-        val certBuilder = JcaX509v3CertificateBuilder(
-            owner, serial, notBefore, notAfter, owner, keyPair.public
-        )
-        val contentSigner = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
-        val cert: X509Certificate = JcaX509CertificateConverter().getCertificate(certBuilder.build(contentSigner))
-
-        return ApkSigner.SignerConfig.Builder("javsta_key", keyPair.private, listOf(cert)).build()
     }
 
     private fun saveToPublicDownloads(context: Context, sourceFile: File, displayName: String) {
