@@ -54,13 +54,11 @@ object ProjectStorage {
 
     fun clearProject(context: Context) {
         val stateFile = File(context.filesDir, STATE_FILE)
-        if (stateFile.exists()) {
-            stateFile.delete()
-        }
+        if (stateFile.exists()) stateFile.delete()
+        val tempFile = File(context.filesDir, "$STATE_FILE.tmp")
+        if (tempFile.exists()) tempFile.delete()
         val iconsDir = File(context.filesDir, ICONS_DIR)
-        if (iconsDir.exists()) {
-            iconsDir.deleteRecursively()
-        }
+        if (iconsDir.exists()) iconsDir.deleteRecursively()
     }
 
     fun exportProjectBackupZip(context: Context, destZipUri: Uri) {
@@ -118,7 +116,6 @@ object ProjectStorage {
                     )
                 }
 
-                // Exportar Calendario Dinámico
                 val calendarDaysObj = JSONObject()
                 for ((day, uri) in current.dynamicCalendar.dayUris) {
                     val file = File(uri.path ?: "")
@@ -263,7 +260,6 @@ object ProjectStorage {
                 }
             }
 
-            // Restaurar Calendario Dinámico
             val calObj = root.optJSONObject("dynamicCalendar")
             val restoredCalendar = if (calObj != null) {
                 val prefix = calObj.optString("prefix", "ic_calendar_").ifBlank { "ic_calendar_" }
@@ -323,6 +319,7 @@ object ProjectStorage {
         }
     }
 
+    @Synchronized
     fun saveProject(
         context: Context,
         packName: String,
@@ -390,7 +387,13 @@ object ProjectStorage {
             )
         }
 
-        File(context.filesDir, STATE_FILE).writeText(root.toString(), Charsets.UTF_8)
+        val targetFile = File(context.filesDir, STATE_FILE)
+        val tempFile = File(context.filesDir, "$STATE_FILE.tmp")
+        tempFile.writeText(root.toString(), Charsets.UTF_8)
+        if (!tempFile.renameTo(targetFile)) {
+            targetFile.writeText(root.toString(), Charsets.UTF_8)
+            tempFile.delete()
+        }
     }
 
     fun loadProject(context: Context): SavedProjectConfig {
