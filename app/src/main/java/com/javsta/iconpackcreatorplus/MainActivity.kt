@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -253,7 +254,6 @@ fun FastGridScrollbar(
                 )
             }
     ) {
-        // Riel sutil de fondo
         Box(
             modifier = Modifier
                 .width(4.dp)
@@ -262,7 +262,6 @@ fun FastGridScrollbar(
                 .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f))
         )
 
-        // Indicador arrastrable
         val maxOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
         val thumbOffsetY = (activeFraction * maxOffsetPx).roundToInt()
 
@@ -322,17 +321,45 @@ fun IconPackCreatorPlusApp(
     }
 
     fun persistAll() {
+        val snapshotMappings = mappings.toMap()
+        val snapshotPackName = packName
+        val snapshotPkg = generatedPackageName
+        val snapshotAct = generatedActivityName
+        val snapshotVerCode = generatedVersionCode.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val snapshotVerName = generatedVersionName.ifBlank { "1.0" }
+        val snapshotIconUri = packLauncherIconUri
+        val snapshotCalendar = dynamicCalendar
+
         ProjectStorage.saveProject(
             context = context,
-            packName = packName,
-            generatedPackageName = generatedPackageName,
-            generatedActivityName = generatedActivityName,
-            versionCode = generatedVersionCode.toIntOrNull()?.coerceAtLeast(1) ?: 1,
-            versionName = generatedVersionName.ifBlank { "1.0" },
-            packLauncherIconUri = packLauncherIconUri,
-            mappings = mappings.toMap(),
-            dynamicCalendar = dynamicCalendar
+            packName = snapshotPackName,
+            generatedPackageName = snapshotPkg,
+            generatedActivityName = snapshotAct,
+            versionCode = snapshotVerCode,
+            versionName = snapshotVerName,
+            packLauncherIconUri = snapshotIconUri,
+            mappings = snapshotMappings,
+            dynamicCalendar = snapshotCalendar
         )
+    }
+
+    // Guardado automático con debounce al escribir en campos de texto
+    var skipFirstPersist by remember { mutableStateOf(true) }
+    LaunchedEffect(
+        packName,
+        generatedPackageName,
+        generatedActivityName,
+        generatedVersionCode,
+        generatedVersionName
+    ) {
+        if (skipFirstPersist) {
+            skipFirstPersist = false
+            return@LaunchedEffect
+        }
+        delay(400)
+        withContext(Dispatchers.IO) {
+            persistAll()
+        }
     }
 
     val backupExportLauncher = rememberLauncherForActivityResult(
@@ -342,8 +369,8 @@ fun IconPackCreatorPlusApp(
             isBackingUpOrRestoring = true
             scope.launch {
                 try {
-                    persistAll()
                     withContext(Dispatchers.IO) {
+                        persistAll()
                         ProjectStorage.exportProjectBackupZip(context, destUri)
                     }
                     Toast.makeText(
@@ -407,32 +434,38 @@ fun IconPackCreatorPlusApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            val savedUri = ProjectStorage.copyIconToInternalStorage(context, uri, "pack_launcher_icon")
-            packLauncherIconUri = savedUri
-            persistAll()
-            Toast.makeText(context, "Icono de la APK actualizado", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val savedUri = withContext(Dispatchers.IO) {
+                    ProjectStorage.copyIconToInternalStorage(context, uri, "pack_launcher_icon")
+                }
+                packLauncherIconUri = savedUri
+                withContext(Dispatchers.IO) { persistAll() }
+                Toast.makeText(context, "Icono de la APK actualizado", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
-    val installedApps = remember {
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
-            .map { resolveInfo ->
-                val appName = resolveInfo.loadLabel(pm).toString()
-                val pkg = resolveInfo.activityInfo.packageName
-                val cls = resolveInfo.activityInfo.name
-                InstalledAppInfo(
-                    id = "$pkg/$cls",
-                    name = appName,
-                    defaultPackageName = pkg,
-                    defaultActivityName = cls
-                )
+    val installedApps by produceState<List<InstalledAppInfo>>(initialValue = emptyList()) {
+        value = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
             }
-            .distinctBy { it.id }
-            .sortedBy { it.name.lowercase() }
+            pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+                .map { resolveInfo ->
+                    val appName = resolveInfo.loadLabel(pm).toString()
+                    val pkg = resolveInfo.activityInfo.packageName
+                    val cls = resolveInfo.activityInfo.name
+                    InstalledAppInfo(
+                        id = "$pkg/$cls",
+                        name = appName,
+                        defaultPackageName = pkg,
+                        defaultActivityName = cls
+                    )
+                }
+                .distinctBy { it.id }
+                .sortedBy { it.name.lowercase() }
+        }
     }
 
     if (editingCalendar) {
@@ -441,7 +474,7 @@ fun IconPackCreatorPlusApp(
             initialCalendar = dynamicCalendar,
             onSaveCalendar = { updatedCalendar ->
                 dynamicCalendar = updatedCalendar
-                persistAll()
+                scope.launch(Dispatchers.IO) { persistAll() }
             },
             onClose = {
                 editingCalendar = false
@@ -478,29 +511,33 @@ fun IconPackCreatorPlusApp(
             installedApps = installedApps,
             initialMapping = existing,
             onAutoSave = { updatedMapping ->
-                val persistedUri = updatedMapping.imageUri?.let { uri ->
-                    ProjectStorage.copyIconToInternalStorage(context, uri, updatedMapping.drawableName)
-                }
+                scope.launch {
+                    val persistedUri = withContext(Dispatchers.IO) {
+                        updatedMapping.imageUri?.let { uri ->
+                            ProjectStorage.copyIconToInternalStorage(context, uri, updatedMapping.drawableName)
+                        }
+                    }
 
-                if (currentEditing.isCustom) {
-                    if (persistedUri == null && updatedMapping.targets.isEmpty() && updatedMapping.appName.isBlank()) {
-                        mappings.remove(currentEditing.id)
+                    if (currentEditing.isCustom) {
+                        if (persistedUri == null && updatedMapping.targets.isEmpty() && updatedMapping.appName.isBlank()) {
+                            mappings.remove(currentEditing.id)
+                        } else {
+                            mappings[currentEditing.id] = updatedMapping.copy(imageUri = persistedUri)
+                        }
                     } else {
-                        mappings[currentEditing.id] = updatedMapping.copy(imageUri = persistedUri)
+                        if (persistedUri == null && updatedMapping.targets.size <= 1) {
+                            mappings.remove(currentEditing.id)
+                        } else {
+                            mappings[currentEditing.id] = updatedMapping.copy(imageUri = persistedUri)
+                        }
                     }
-                } else {
-                    if (persistedUri == null && updatedMapping.targets.size <= 1) {
-                        mappings.remove(currentEditing.id)
-                    } else {
-                        mappings[currentEditing.id] = updatedMapping.copy(imageUri = persistedUri)
-                    }
+                    withContext(Dispatchers.IO) { persistAll() }
                 }
-                persistAll()
             },
             onDeleteCustomIcon = if (currentEditing.isCustom) {
                 {
                     mappings.remove(currentEditing.id)
-                    persistAll()
+                    scope.launch(Dispatchers.IO) { persistAll() }
                     editingApp = null
                     Toast.makeText(context, "Icono personalizado eliminado", Toast.LENGTH_SHORT).show()
                 }
@@ -528,9 +565,7 @@ fun IconPackCreatorPlusApp(
                     modifier = Modifier.size(40.dp)
                 )
             },
-            title = {
-                Text("APK generado con éxito")
-            },
+            title = { Text("APK generado con éxito") },
             text = {
                 Text(
                     "El archivo \"$successName\" se guardó en tu carpeta:\n\nDescargas / IconPackCreatorPlus / $successName"
@@ -555,9 +590,7 @@ fun IconPackCreatorPlusApp(
                     modifier = Modifier.size(36.dp)
                 )
             },
-            title = {
-                Text("¿Borrar proyecto actual?")
-            },
+            title = { Text("¿Borrar proyecto actual?") },
             text = {
                 Text("Se eliminarán todos los iconos asignados, los iconos personalizados, el calendario dinámico y la configuración guardada del proyecto.")
             },
@@ -708,10 +741,7 @@ fun IconPackCreatorPlusApp(
 
                 OutlinedTextField(
                     value = generatedPackageName,
-                    onValueChange = {
-                        generatedPackageName = it
-                        persistAll()
-                    },
+                    onValueChange = { generatedPackageName = it },
                     label = { Text("Package Name") },
                     placeholder = { Text("com.javsta.mipaquete") },
                     singleLine = true,
@@ -722,10 +752,7 @@ fun IconPackCreatorPlusApp(
 
                 OutlinedTextField(
                     value = generatedActivityName,
-                    onValueChange = {
-                        generatedActivityName = it
-                        persistAll()
-                    },
+                    onValueChange = { generatedActivityName = it },
                     label = { Text("Activity Name") },
                     placeholder = { Text(".MainActivity") },
                     singleLine = true,
@@ -741,9 +768,7 @@ fun IconPackCreatorPlusApp(
                     OutlinedTextField(
                         value = generatedVersionCode,
                         onValueChange = { input ->
-                            val digitsOnly = input.filter { it.isDigit() }
-                            generatedVersionCode = digitsOnly
-                            persistAll()
+                            generatedVersionCode = input.filter { it.isDigit() }
                         },
                         label = { Text("Version Code") },
                         placeholder = { Text("1") },
@@ -754,10 +779,7 @@ fun IconPackCreatorPlusApp(
 
                     OutlinedTextField(
                         value = generatedVersionName,
-                        onValueChange = {
-                            generatedVersionName = it
-                            persistAll()
-                        },
+                        onValueChange = { generatedVersionName = it },
                         label = { Text("Version Name") },
                         placeholder = { Text("1.0") },
                         singleLine = true,
@@ -769,7 +791,7 @@ fun IconPackCreatorPlusApp(
 
                 Button(
                     onClick = {
-                        persistAll()
+                        scope.launch(Dispatchers.IO) { persistAll() }
                         showApkBottomSheet = false
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -856,23 +878,40 @@ fun IconPackCreatorPlusApp(
     val cardSurfaceBg = if (isDarkTheme) Color(0xFF1E2025) else Color.White
     val inputCornerShape = RoundedCornerShape(14.dp)
 
-    val customEntries = mappings.values
-        .filter { it.appId.startsWith("custom_") }
-        .map { mapping ->
-            val firstTarget = mapping.targets.firstOrNull()
-            val displayLabel = mapping.appName.trim().ifEmpty {
-                firstTarget?.packageName?.takeIf { it.isNotBlank() } ?: "Icono personalizado"
-            }
-            InstalledAppInfo(
-                id = mapping.appId,
-                name = displayLabel,
-                defaultPackageName = firstTarget?.packageName.orEmpty(),
-                defaultActivityName = firstTarget?.activityName.orEmpty(),
-                isCustom = true
-            )
+    val customEntries by remember {
+        derivedStateOf {
+            mappings.values
+                .filter { it.appId.startsWith("custom_") }
+                .map { mapping ->
+                    val firstTarget = mapping.targets.firstOrNull()
+                    val displayLabel = mapping.appName.trim().ifEmpty {
+                        firstTarget?.packageName?.takeIf { it.isNotBlank() } ?: "Icono personalizado"
+                    }
+                    InstalledAppInfo(
+                        id = mapping.appId,
+                        name = displayLabel,
+                        defaultPackageName = firstTarget?.packageName.orEmpty(),
+                        defaultActivityName = firstTarget?.activityName.orEmpty(),
+                        isCustom = true
+                    )
+                }
         }
+    }
 
-    val allDisplayItems = customEntries + installedApps
+    val allDisplayItems = remember(customEntries, installedApps) {
+        customEntries + installedApps
+    }
+
+    val filtered = remember(allDisplayItems, searchQuery) {
+        if (searchQuery.isBlank()) {
+            allDisplayItems
+        } else {
+            allDisplayItems.filter {
+                it.name.contains(searchQuery, ignoreCase = true) ||
+                    it.defaultPackageName.contains(searchQuery, ignoreCase = true)
+            }
+        }
+    }
 
     Scaffold(
         containerColor = screenBg,
@@ -1019,10 +1058,7 @@ fun IconPackCreatorPlusApp(
 
                 TextField(
                     value = packName,
-                    onValueChange = {
-                        packName = it
-                        persistAll()
-                    },
+                    onValueChange = { packName = it },
                     placeholder = { Text("Nombre del paquete de iconos") },
                     singleLine = true,
                     shape = inputCornerShape,
@@ -1061,79 +1097,83 @@ fun IconPackCreatorPlusApp(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            val filtered = allDisplayItems.filter {
-                it.name.contains(searchQuery, ignoreCase = true) ||
-                it.defaultPackageName.contains(searchQuery, ignoreCase = true)
-            }
-
-            Row(modifier = Modifier.fillMaxSize()) {
-                LazyVerticalGrid(
-                    state = appsGridState,
-                    columns = GridCells.Fixed(4),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 80.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+            if (installedApps.isEmpty() && customEntries.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered, key = { it.id }) { app ->
-                        val mapping = mappings[app.id]
-                        val iconUri = mapping?.imageUri
+                    CircularProgressIndicator()
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    LazyVerticalGrid(
+                        state = appsGridState,
+                        columns = GridCells.Fixed(4),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 80.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        items(filtered, key = { it.id }) { app ->
+                            val mapping = mappings[app.id]
+                            val iconUri = mapping?.imageUri
 
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { editingApp = app }
-                                .padding(4.dp)
-                        ) {
-                            if (iconUri != null) {
-                                AsyncImage(
-                                    model = iconUri,
-                                    contentDescription = app.name,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(58.dp)
-                                )
-                            } else {
-                                Surface(
-                                    modifier = Modifier.size(58.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = cardSurfaceBg,
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { editingApp = app }
+                                    .padding(4.dp)
+                            ) {
+                                if (iconUri != null) {
+                                    AsyncImage(
+                                        model = iconUri,
+                                        contentDescription = app.name,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(58.dp)
                                     )
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(cardSurfaceBg)
-                                    )
+                                } else {
+                                    Surface(
+                                        modifier = Modifier.size(58.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = cardSurfaceBg,
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                        )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(cardSurfaceBg)
+                                        )
+                                    }
                                 }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+
+                                Text(
+                                    text = app.name,
+                                    color = if (isDarkTheme) Color(0xFFF4F5F7) else Color(0xFF14151A),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            Text(
-                                text = app.name,
-                                color = if (isDarkTheme) Color(0xFFF4F5F7) else Color(0xFF14151A),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
-                }
 
-                FastGridScrollbar(
-                    gridState = appsGridState,
-                    totalItemsCount = filtered.size,
-                    columnsCount = 4
-                )
+                    FastGridScrollbar(
+                        gridState = appsGridState,
+                        totalItemsCount = filtered.size,
+                        columnsCount = 4
+                    )
+                }
             }
         }
     }
@@ -1150,6 +1190,7 @@ fun DynamicCalendarEditorScreen(
     BackHandler { onClose() }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val dayUris = remember {
         mutableStateMapOf<Int, Uri>().apply {
             putAll(initialCalendar.dayUris)
@@ -1160,8 +1201,8 @@ fun DynamicCalendarEditorScreen(
         val detected = installedApps
             .filter {
                 it.defaultPackageName.contains("calendar", ignoreCase = true) ||
-                it.name.contains("calendario", ignoreCase = true) ||
-                it.name.contains("calendar", ignoreCase = true)
+                    it.name.contains("calendario", ignoreCase = true) ||
+                    it.name.contains("calendar", ignoreCase = true)
             }
             .map { ComponentTarget(it.defaultPackageName, it.defaultActivityName) }
 
@@ -1193,6 +1234,7 @@ fun DynamicCalendarEditorScreen(
     var draftActivityName by remember { mutableStateOf("") }
     var showInstalledAppPicker by remember { mutableStateOf(false) }
     var appPickerSearch by remember { mutableStateOf("") }
+    var isImportingBatch by remember { mutableStateOf(false) }
     val targetSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun persistCalendar() {
@@ -1212,65 +1254,81 @@ fun DynamicCalendarEditorScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         val day = activeDayForPicker
-        if (uri != null && day != null && day in 1..31) {
-            val savedUri = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_calendar_day_$day")
-            dayUris[day] = savedUri
-            persistCalendar()
-        }
         activeDayForPicker = null
+        if (uri != null && day != null && day in 1..31) {
+            scope.launch {
+                val savedUri = withContext(Dispatchers.IO) {
+                    ProjectStorage.copyIconToInternalStorage(context, uri, "ic_calendar_day_$day")
+                }
+                dayUris[day] = savedUri
+                persistCalendar()
+            }
+        }
     }
 
     val batchDaysPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            val named = uris.map { uri -> uri to queryDisplayName(context, uri) }
-            val numberRegex = Regex("(\\d{1,2})")
-            val unassigned = mutableListOf<Uri>()
-            var assignedCount = 0
+            isImportingBatch = true
+            scope.launch {
+                val assigned = withContext(Dispatchers.IO) {
+                    val resultMap = mutableMapOf<Int, Uri>()
+                    val existingDays = dayUris.keys.toMutableSet()
+                    val named = uris.map { uri -> uri to queryDisplayName(context, uri) }
+                    val numberRegex = Regex("(\\d{1,2})")
+                    val unassigned = mutableListOf<Uri>()
 
-            for ((uri, name) in named) {
-                val baseName = name.substringBeforeLast('.')
-                val matches = numberRegex.findAll(baseName).toList()
-                val dayCandidate = matches.lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
-                if (dayCandidate != null && dayCandidate in 1..31 && !dayUris.containsKey(dayCandidate)) {
-                    val saved = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_calendar_day_$dayCandidate")
-                    dayUris[dayCandidate] = saved
-                    assignedCount++
-                } else {
-                    unassigned.add(uri)
-                }
-            }
-
-            if (unassigned.isNotEmpty()) {
-                val sortedFallback = unassigned.sortedBy { queryDisplayName(context, it).lowercase() }
-                var nextSlot = 1
-                for (uri in sortedFallback) {
-                    while (nextSlot <= 31 && dayUris.containsKey(nextSlot)) {
-                        nextSlot++
+                    for ((uri, name) in named) {
+                        val baseName = name.substringBeforeLast('.')
+                        val matches = numberRegex.findAll(baseName).toList()
+                        val dayCandidate = matches.lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+                        if (dayCandidate != null && dayCandidate in 1..31 && !existingDays.contains(dayCandidate)) {
+                            val saved = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_calendar_day_$dayCandidate")
+                            resultMap[dayCandidate] = saved
+                            existingDays.add(dayCandidate)
+                        } else {
+                            unassigned.add(uri)
+                        }
                     }
-                    if (nextSlot > 31) break
-                    val saved = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_calendar_day_$nextSlot")
-                    dayUris[nextSlot] = saved
-                    assignedCount++
-                    nextSlot++
-                }
-            }
 
-            persistCalendar()
-            Toast.makeText(
-                context,
-                "$assignedCount iconos asignados al calendario",
-                Toast.LENGTH_SHORT
-            ).show()
+                    if (unassigned.isNotEmpty()) {
+                        val sortedFallback = unassigned.sortedBy { queryDisplayName(context, it).lowercase() }
+                        var nextSlot = 1
+                        for (uri in sortedFallback) {
+                            while (nextSlot <= 31 && existingDays.contains(nextSlot)) {
+                                nextSlot++
+                            }
+                            if (nextSlot > 31) break
+                            val saved = ProjectStorage.copyIconToInternalStorage(context, uri, "ic_calendar_day_$nextSlot")
+                            resultMap[nextSlot] = saved
+                            existingDays.add(nextSlot)
+                            nextSlot++
+                        }
+                    }
+                    resultMap
+                }
+
+                dayUris.putAll(assigned)
+                persistCalendar()
+                isImportingBatch = false
+                Toast.makeText(
+                    context,
+                    "${assigned.size} iconos asignados al calendario",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
     if (showInstalledAppPicker) {
-        val filteredApps = installedApps.filter {
-            it.name.contains(appPickerSearch, ignoreCase = true) ||
-            it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
-            it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
+        val filteredApps = remember(installedApps, appPickerSearch) {
+            if (appPickerSearch.isBlank()) installedApps
+            else installedApps.filter {
+                it.name.contains(appPickerSearch, ignoreCase = true) ||
+                    it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
+                    it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
+            }
         }
 
         AlertDialog(
@@ -1497,16 +1555,26 @@ fun DynamicCalendarEditorScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             FilledTonalButton(
+                enabled = !isImportingBatch,
                 onClick = { batchDaysPicker.launch(arrayOf("image/png", "image/*")) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Default.AddPhotoAlternate,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Seleccionar varios PNG (1 al 31)")
+                if (isImportingBatch) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Importando iconos...")
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.AddPhotoAlternate,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Seleccionar varios PNG (1 al 31)")
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -1519,8 +1587,8 @@ fun DynamicCalendarEditorScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            val days = (1..31).toList()
-            days.chunked(7).forEach { weekRow ->
+            val days = remember { (1..31).toList().chunked(7) }
+            days.forEach { weekRow ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
@@ -1761,10 +1829,13 @@ fun AppIconEditorScreen(
     }
 
     if (showInstalledAppPicker) {
-        val filteredApps = installedApps.filter {
-            it.name.contains(appPickerSearch, ignoreCase = true) ||
-            it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
-            it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
+        val filteredApps = remember(installedApps, appPickerSearch) {
+            if (appPickerSearch.isBlank()) installedApps
+            else installedApps.filter {
+                it.name.contains(appPickerSearch, ignoreCase = true) ||
+                    it.defaultPackageName.contains(appPickerSearch, ignoreCase = true) ||
+                    it.defaultActivityName.contains(appPickerSearch, ignoreCase = true)
+            }
         }
 
         AlertDialog(
@@ -1787,9 +1858,7 @@ fun AppIconEditorScreen(
                         value = appPickerSearch,
                         onValueChange = { appPickerSearch = it },
                         placeholder = { Text("Buscar app o paquete...") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null)
-                        },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1903,11 +1972,7 @@ fun AppIconEditorScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Seleccionar de apps instaladas")
                 }
