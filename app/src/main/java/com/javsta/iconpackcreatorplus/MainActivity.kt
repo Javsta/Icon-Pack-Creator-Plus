@@ -80,6 +80,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.ContentCopy
+
 
 enum class AppThemeMode(val label: String) {
     AUTO("Automático"),
@@ -310,6 +312,7 @@ fun IconPackCreatorPlusApp(
     var searchQuery by remember { mutableStateOf("") }
     var editingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var editingCalendar by remember { mutableStateOf(false) }
+    var showCopyIconsScreen by remember { mutableStateOf(false) }
     var isBuilding by remember { mutableStateOf(false) }
     var generatedApkSuccessName by remember { mutableStateOf<String?>(null) }
     val appsGridState = rememberLazyGridState()
@@ -467,7 +470,20 @@ fun IconPackCreatorPlusApp(
                 .sortedBy { it.name.lowercase() }
         }
     }
-
+if (showCopyIconsScreen) {
+    CopyIconsScreen(
+        installedApps = installedApps,
+        currentMappings = mappings,
+        onIconsCopied = { copiedMap ->
+            mappings.putAll(copiedMap)
+            scope.launch(Dispatchers.IO) { persistAll() }
+        },
+        onClose = {
+            showCopyIconsScreen = false
+        }
+    )
+    return
+}
     if (editingCalendar) {
         DynamicCalendarEditorScreen(
             installedApps = installedApps,
@@ -930,6 +946,12 @@ fun IconPackCreatorPlusApp(
                     )
                 },
                 actions = {
+                    IconButton(onClick = { showCopyIconsScreen = true }) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copiar iconos de otra app"
+                       )
+                    }
                     IconButton(onClick = { editingCalendar = true }) {
                         Icon(
                             imageVector = Icons.Default.CalendarMonth,
