@@ -586,7 +586,7 @@ private suspend fun extractAndCopyIconsFromApk(
         try {
             val drawable = targetRes.getDrawable(resId, null) ?: continue
             val bitmap = renderDrawableToBitmap(drawable, 192)
-            val safeDrawableName = "ic_" + app.defaultPackageName.replace(Regex("[^a-zA-Z0-9_]"), "_")
+            val safeDrawableName = "ic_" + app.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
             val savedUri = saveExtractedBitmap(context, bitmap, safeDrawableName)
             bitmap.recycle()
 
