@@ -504,11 +504,7 @@ if (showCopyIconsScreen) {
         val existing = mappings[currentEditing.id] ?: IconMapping(
             appId = currentEditing.id,
             appName = if (currentEditing.isCustom) "" else currentEditing.name,
-            drawableName = if (currentEditing.isCustom) {
-                "ic_" + currentEditing.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
-            } else {
-                "ic_" + currentEditing.defaultPackageName.replace(Regex("[^a-zA-Z0-9_]"), "_")
-            },
+            drawableName = "ic_" + currentEditing.id.replace(Regex("[^a-zA-Z0-9_]"), "_"),
             imageUri = null,
             targets = if (currentEditing.isCustom) {
                 emptyList()
